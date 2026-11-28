@@ -13,9 +13,11 @@ from okf_core import (
     BundleConfig,
     ProfileConfig,
     build_bundle_graph,
+    bundle_declared_okf_version,
     concept_trust_tier,
     parse_concept_document,
     parse_log,
+    preserved_root_index_frontmatter,
     serialize_concept_document,
     status_is_stable,
     validate_bundle,
@@ -24,8 +26,13 @@ from okf_core import (
 from okf_core.cli import cli
 from okf_core.config import load_config
 from okf_core.documents import ConceptDocument
+from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_conformance_findings
-from okf_core.patching import _validate_okf_timestamp
+from okf_core.patching import (
+    DocumentChangePlanningError,
+    _same_verification_instant,
+    _validate_okf_timestamp,
+)
 from okf_core.validation import _provenance_lifecycle_findings
 
 
@@ -493,3 +500,119 @@ def test_v03_bundle_validates_and_writes(tmp_path: Path) -> None:
         for path_findings in findings.values()
         for finding in path_findings
     )
+
+
+def test_negative_integer_and_null_string_round_trip() -> None:
+    document = parse_concept_document(
+        "---\ntype: concept\nx-count: -010\nx-label: 'null'\n---\nBody\n"
+    )
+    dumped = serialize_concept_document(document)
+    again = parse_concept_document(dumped)
+
+    assert document.frontmatter["x-count"] == -10
+    assert again.frontmatter["x-count"] == -10
+    assert again.frontmatter["x-label"] == "null"
+
+
+@pytest.mark.parametrize("content", ["---\nnot a key\n", "---\n\n"])
+def test_log_preamble_without_a_key_is_not_frontmatter(content: str) -> None:
+    assert parse_log(content).problems == ()
+
+
+def test_impossible_calendar_date_is_rejected() -> None:
+    with pytest.raises(DocumentChangePlanningError):
+        _validate_okf_timestamp(Path("note.md"), "2026-13-40", field_name="verified.at")
+
+
+def test_invalid_verification_instant_is_not_a_duplicate() -> None:
+    assert _same_verification_instant("2026-06-20", "2026-13-40") is False
+
+
+def test_trust_tier_ignores_generated_and_verified_values_that_are_not_events() -> None:
+    human = {"by": "human:ada", "at": "2026-06-20"}
+
+    assert (
+        concept_trust_tier({"generated": "nope", "verified": [human]}) == "unverified"
+    )
+    assert (
+        concept_trust_tier({"generated": {"by": "agent:writer"}, "verified": [human]})
+        == "unverified"
+    )
+    assert concept_trust_tier({"verified": human}) == "human-reviewed"
+    assert concept_trust_tier({"verified": "nope"}) == "unverified"
+    assert (
+        concept_trust_tier({"verified": [{"by": "human:ada", "at": "yesterday"}]})
+        == "unverified"
+    )
+
+
+def test_path_fields_follow_only_concept_paths(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _concept(
+        root / "topics" / "old.md",
+        body="See [other](other.md).\n",
+        frontmatter=(
+            "superseded_by: other.md\n"
+            "executor: nightly\n"
+            "attester:\n"
+            "  resource: /other.md\n"
+            "computation: quarterly report\n"
+            "resource: ./local.md\n"
+            "sources:\n"
+            "  - { resource: neighbor }\n"
+            "  - { resource: '#local' }\n"
+        ),
+    )
+    _concept(root / "topics" / "other.md")
+    _concept(root / "topics" / "local.md")
+    _concept(root / "other.md")
+    _declare(root, "0.3")
+
+    graph = build_bundle_graph(_bundle(root))
+
+    assert sorted(link.target_concept_id for link in graph.links) == [
+        "other",
+        "topics/local",
+        "topics/other",
+    ]
+
+
+def test_root_index_helpers_tolerate_a_bad_declaration(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    root.mkdir()
+    bundle = _bundle(root)
+    nested = root / "topics"
+
+    assert bundle_declared_okf_version(bundle) is None
+    assert preserved_root_index_frontmatter(bundle, root) == {}
+    assert preserved_root_index_frontmatter(bundle, nested) == {}
+
+    rendered = render_root_index_preserving_frontmatter(
+        "# Index\n",
+        bundle,
+        root,
+        "---\nokf_version: 0.3\ntitle: Kept\n---\n# Index\n",
+        force=False,
+    )
+    kept = parse_concept_document(rendered)
+    assert kept.frontmatter["title"] == "Kept"
+    assert "okf_version" not in kept.frontmatter
+
+    unreadable = render_root_index_preserving_frontmatter(
+        "# Index\n", bundle, root, "---\n: [\n", force=False
+    )
+    assert parse_concept_document(unreadable).frontmatter == {}
+
+    index = root / "index.md"
+    index.write_text(
+        "---\nokf_version: '0.3'\ntitle: Kept\n---\n# Index\n", encoding="utf-8"
+    )
+    assert preserved_root_index_frontmatter(bundle, root) == {"title": "Kept"}
+    assert bundle_declared_okf_version(bundle) == (0, 3)
+
+    index.write_text("---\nokf_version: 'nope'\n---\n# Index\n", encoding="utf-8")
+    assert bundle_declared_okf_version(bundle) is None
+
+    index.write_bytes(b"\xff")
+    assert preserved_root_index_frontmatter(bundle, root) == {}
+    assert bundle_declared_okf_version(bundle) is None

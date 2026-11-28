@@ -896,6 +896,56 @@ def test_cached_links_keep_hrefs_that_fell_through_to_a_reserved_file(
     assert again.broken_links[0].target_path == cold.broken_links[0].target_path
 
 
+def test_cached_replay_skips_a_target_that_is_still_reserved(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [alias](alias.md).\n",
+    )
+    (root / "log.md").write_text("# Log\n\n## 2026-06-20\n\n- note\n", encoding="utf-8")
+    (root / "alias.md").symlink_to(root / "log.md")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert again.links == ()
+    assert again.broken_links == ()
+
+
+def test_cached_replay_keeps_a_link_outside_the_bundle(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [out](../outside.md).\n",
+    )
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert [link.target for link in again.broken_links] == ["../outside.md"]
+    assert again.broken_links[0].target_concept_id is None
+
+
 def test_warm_access_does_not_require_write_lock(tmp_path: Path) -> None:
     """A warm scan + graph build must not need the SQLite write lock.
 
