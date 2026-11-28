@@ -31,6 +31,7 @@ _DATE_FORM = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MALFORMED_DATE_HEADING_PREFIX = "skipped malformed date heading"
 _LOG_HAS_FRONTMATTER = "log.md has no frontmatter"
 _LOG_KEY_LINE = re.compile(r"^[A-Za-z_][\w-]*\s*:")
+_SETEXT_H1_UNDERLINE = re.compile(r"=+")
 
 
 @dataclass(frozen=True)
@@ -240,15 +241,25 @@ def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
         return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
     # Key lines before the first heading, and no closer, are unterminated
     # frontmatter. A thematic break is ``---`` then a heading.
-    for line in lines[1:]:
+    for index, line in enumerate(lines[1:], start=1):
         if not line.strip():
             continue
-        if line.startswith("#"):
+        if line.startswith("#") or _next_nonempty_is_setext_h1(lines, index):
             return None
         if _LOG_KEY_LINE.match(line):
             return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
         return None
     return None
+
+
+def _next_nonempty_is_setext_h1(lines: Sequence[str], index: int) -> bool:
+    """A ``===`` underline is a heading, not a YAML key's following line."""
+
+    for line in lines[index + 1 :]:
+        if not line.strip():
+            continue
+        return _SETEXT_H1_UNDERLINE.fullmatch(line.strip()) is not None
+    return False
 
 
 def _partition_top_level_blocks(tokens: Sequence[Any]) -> list[TopLevelBlock]:

@@ -1188,9 +1188,20 @@ def _validate_verified_entry(path: Path, entry: Any, *, context: str) -> dict[st
     _validate_okf_timestamp(
         path, entry.get("at"), field_name=f"{context} verified entry 'at'"
     )
-    preserved = dict(entry)
+    # Keep the original mapping, including extension fields. YAML may have
+    # used a non-string key (a year); the frontmatter writer only accepts
+    # string keys, so those keys are stringified without dropping the value.
+    preserved = _with_string_keys(dict(entry))
     preserved["by"] = validated_by
     return preserved
+
+
+def _with_string_keys(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _with_string_keys(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_with_string_keys(item) for item in value]
+    return value
 
 
 def _validate_existing_verified(path: Path, verified: Any) -> list[dict[str, Any]]:

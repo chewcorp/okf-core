@@ -273,13 +273,11 @@ def build_bundle_graph(
                 entry_links = _merge_path_field_links(
                     bundle, entry, entry_links, okf_version=okf_version
                 )
-                for link in entry_links:
-                    if not _counts_as_graph_link(link, bundle):
-                        continue
-                    if link.target_concept_id in concept_ids:
-                        resolved_links.append(link)
-                    else:
-                        broken_links.append(link)
+                resolved, broken = _partition_visible_links(
+                    entry_links, concept_ids, bundle
+                )
+                resolved_links.extend(resolved)
+                broken_links.extend(broken)
 
             pm.hook.okf_exit_resolve_links(
                 entry=entry,
@@ -802,6 +800,23 @@ def _counts_as_graph_link(link: ConceptLink, bundle: BundleConfig) -> bool:
     """
 
     return not _is_ignored_reserved_path(link.target_path, bundle)
+
+
+def _partition_visible_links(
+    links: Sequence[ConceptLink],
+    concept_ids: set[str],
+    bundle: BundleConfig,
+) -> tuple[list[ConceptLink], list[ConceptLink]]:
+    resolved: list[ConceptLink] = []
+    broken: list[ConceptLink] = []
+    for link in links:
+        if not _counts_as_graph_link(link, bundle):
+            continue
+        if link.target_concept_id in concept_ids:
+            resolved.append(link)
+        else:
+            broken.append(link)
+    return resolved, broken
 
 
 # ---------------------------------------------------------------------------

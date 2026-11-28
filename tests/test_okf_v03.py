@@ -23,6 +23,7 @@ from okf_core import (
     validate_bundle,
     validate_concept_document_with_profile,
 )
+from okf_core.attribution import check_attribution_consistency
 from okf_core.cli import cli
 from okf_core.config import load_config
 from okf_core.documents import ConceptDocument
@@ -526,6 +527,57 @@ def test_impossible_calendar_date_is_rejected() -> None:
 
 def test_invalid_verification_instant_is_not_a_duplicate() -> None:
     assert _same_verification_instant("2026-06-20", "2026-13-40") is False
+
+
+def test_stamp_verified_keeps_an_integer_keyed_extension(tmp_path: Path) -> None:
+    from okf_core.patching import plan_stamp_verified
+
+    path = tmp_path / "note.md"
+    path.write_text(
+        "---\n"
+        "type: concept\n"
+        "verified:\n"
+        "  - by: human:ada\n"
+        "    at: 2026-06-20\n"
+        "    x-evidence: {2026: review-42}\n"
+        "---\n"
+        "Body\n",
+        encoding="utf-8",
+    )
+
+    plan = plan_stamp_verified(
+        _bundle(tmp_path), path, "process:nightly", at="2026-06-21T00:00:00Z"
+    )
+    document = parse_concept_document(plan.proposed_content)
+    history = document.frontmatter["verified"]
+
+    assert plan.changed is True
+    assert history[1]["by"] == "process:nightly"
+    assert "review-42" in history[0]["x-evidence"].values()
+
+
+def test_setext_title_after_a_thematic_break_is_not_frontmatter() -> None:
+    content = (
+        "---\n\n"
+        "Ops: Incident Notes\n"
+        "===================\n\n"
+        "## 2026-06-20\n"
+        "* **Update**: Added a note.\n"
+    )
+
+    parsed = parse_log(content)
+
+    assert parsed.problems == ()
+    assert parsed.title == "Ops: Incident Notes"
+
+
+def test_bare_sources_mapping_matches_a_footnote() -> None:
+    findings = check_attribution_consistency(
+        {"sources": {"id": "src", "resource": "https://example.com/a"}},
+        "See the note.[^src]\n\n[^src]: details\n",
+    )
+
+    assert findings == ()
 
 
 def test_trust_tier_ignores_generated_and_verified_values_that_are_not_events() -> None:

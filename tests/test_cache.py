@@ -922,6 +922,62 @@ def test_cached_replay_skips_a_target_that_is_still_reserved(tmp_path: Path) -> 
     assert again.broken_links == ()
 
 
+def test_reserved_link_reaches_the_hook_on_a_warm_build(tmp_path: Path) -> None:
+    from collections.abc import Sequence
+    from unittest.mock import patch
+
+    from okf_core.graph import ConceptLink
+    from okf_core.hooks import hookimpl
+    from okf_core.manifest import ConceptManifestEntry
+
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [alias](alias.md).\n",
+    )
+    (root / "log.md").write_text("# Log\n\n## 2026-06-20\n\n- note\n", encoding="utf-8")
+    (root / "alias.md").symlink_to(root / "log.md")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+    seen: list[tuple[str, ...]] = []
+
+    class Tracker:
+        @hookimpl
+        def okf_exit_resolve_links(
+            self,
+            entry: ConceptManifestEntry,
+            links: Sequence[ConceptLink] | None,
+            problem: object,
+            bundle: BundleConfig,
+        ) -> None:
+            del problem, bundle
+            if entry.concept_id == "topics/note":
+                seen.append(tuple(link.target for link in links or ()))
+
+    from okf_core import hooks
+
+    original = hooks.get_hook_manager
+
+    def with_tracker(candidate: BundleConfig):
+        manager = original(candidate)
+        manager.register(Tracker())
+        return manager
+
+    with patch("okf_core.hooks.get_hook_manager", with_tracker):
+        build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+        build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert seen == [("alias.md",), ("alias.md",)]
+
+
 def test_cached_replay_keeps_a_link_outside_the_bundle(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     _write_concept(

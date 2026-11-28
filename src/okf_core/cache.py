@@ -12,12 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from okf_core.cache_db import CacheDatabase, _write_transaction
 from okf_core.config import BundleConfig
-from okf_core.graph import (
-    BundleGraph,
-    ConceptLink,
-    _is_ignored_reserved_path,
-    compute_pagerank,
-)
+from okf_core.graph import BundleGraph, ConceptLink, compute_pagerank
 from okf_core.hooks import hookimpl
 from okf_core.index import bundle_declared_okf_version
 from okf_core.manifest import (
@@ -424,8 +419,10 @@ class SqliteCachePlugin:
                 try:
                     resolved_id = path_to_concept_id(target_path, bundle)
                 except ConceptPathError:
-                    if _is_ignored_reserved_path(target_path, bundle):
-                        continue
+                    # Reserved and other non-concept targets stay in the
+                    # list. The graph hides reserved ones; dropping them
+                    # here would make a warm hook see a different list
+                    # than a cold build.
                     resolved_id = None
 
                 links.append(
