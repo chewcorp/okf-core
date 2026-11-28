@@ -361,8 +361,9 @@ def validate(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     section order (error severity; affects the exit code). When present, the v0.2
     fields `sources`, `generated`, `verified`, `status`, and `stale_after`
     are checked for malformed values (errors). Actor strings outside the
-    `scheme:id` convention, unknown status strings, unmatched footnotes,
-    missing `generated.at`, and calendar-date `stale_after` are warnings.
+    `scheme:id` and `<producer>/<version>` conventions, unknown status
+    strings, unmatched footnotes, missing `generated.at`, and calendar-date
+    `stale_after` are warnings.
     Emits findings as JSON unless quiet is True.
     """
     cfg, bundle = _load(config_path, bundle_name)

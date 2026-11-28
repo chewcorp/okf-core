@@ -33,6 +33,7 @@ from okf_core.manifest import (
     scan_bundle,
 )
 from okf_core.patching import (
+    _ACTOR_PATTERN,
     _VALID_STATUS_VALUES,
     _validate_date_value,
     _validate_datetime_value,
@@ -162,7 +163,8 @@ def _provenance_lifecycle_findings(
       and an offset-aware ``at``. ``status`` must be a string.
       ``stale_after`` must be a calendar date or an offset-aware instant;
       anything else is an error.
-    * **Warning** — an actor string is not shaped like ``scheme:id``,
+    * **Warning** — an actor string matches neither ``scheme:id`` nor the
+      OKF v0.2 §7 actor convention,
       a status string is not ``draft``, ``stable``, or ``deprecated``,
       ``generated`` omits ``at`` (only ``by`` is required), or
       ``stale_after`` is a ``YYYY-MM-DD`` calendar date (the stamp writer emits a date).
@@ -324,10 +326,10 @@ def _actor_finding(
         return _shape_finding(
             "error", f"{field} must be a string: {value!r}", error_field or field, line
         )
-    if not _SCHEMED_ACTOR.fullmatch(value):
+    if not (_SCHEMED_ACTOR.fullmatch(value) or _ACTOR_PATTERN.fullmatch(value)):
         return _shape_finding(
             "warning",
-            f"{field} does not use the scheme:id convention: {value!r}",
+            f"{field} does not use the scheme:id or <producer>/<version> convention: {value!r}",
             field,
             line,
         )
