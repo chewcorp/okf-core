@@ -1751,9 +1751,7 @@ def test_index_reports_write_conflict_and_does_not_overwrite(
     def racing_plan_document_change(
         bundle: Any, path: Path, build_proposed_content: Any, **kwargs: Any
     ):
-        plan = real_plan_document_change(
-            bundle, path, build_proposed_content, **kwargs
-        )
+        plan = real_plan_document_change(bundle, path, build_proposed_content, **kwargs)
         # Simulate a concurrent edit landing between planning and apply.
         Path(path).write_text("concurrently modified\n", encoding="utf-8")
         return plan
@@ -1809,9 +1807,7 @@ def test_index_reports_clean_error_when_symlink_swapped_before_planning(
         # DocumentChangeConflictError.
         Path(path).unlink()
         Path(path).symlink_to(other_path)
-        return real_plan_document_change(
-            bundle, path, build_proposed_content, **kwargs
-        )
+        return real_plan_document_change(bundle, path, build_proposed_content, **kwargs)
 
     monkeypatch.setattr(
         cli_module, "plan_document_change_from_reader", racing_plan_document_change
