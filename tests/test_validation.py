@@ -371,7 +371,7 @@ def test_validate_bundle_tolerates_spec_permissive_v02_shapes(
         ),
         (
             "---\ntype: concept\nverified:\n  - { by: null, at: 2026-06-25T09:00:00Z }\n---\nBody\n",
-            "verified.by",
+            "verified",
             "must be a string",
             3,
         ),

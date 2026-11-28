@@ -318,11 +318,11 @@ def _generated_findings(
 
 
 def _actor_finding(
-    value: Any, field: str, line: int | None
+    value: Any, field: str, line: int | None, *, error_field: str | None = None
 ) -> ValidationFinding | None:
     if not isinstance(value, str):
         return _shape_finding(
-            "error", f"{field} must be a string: {value!r}", field, line
+            "error", f"{field} must be a string: {value!r}", error_field or field, line
         )
     if not _SCHEMED_ACTOR.fullmatch(value):
         return _shape_finding(
@@ -367,7 +367,9 @@ def _verified_event_findings(
                 line,
             ),
         )
-    by_finding = _actor_finding(entry.get("by"), "verified.by", line)
+    by_finding = _actor_finding(
+        entry.get("by"), "verified.by", line, error_field="verified"
+    )
     at_message = _rejected(
         lambda: _validate_datetime_value(
             path, entry.get("at"), field_name="Existing verified entry 'at'"
