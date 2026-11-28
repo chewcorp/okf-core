@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -36,8 +36,8 @@ from okf_core.manifest import (
 from okf_core.patching import (
     _ACTOR_PATTERN,
     _VALID_STATUS_VALUES,
-    _validate_datetime_value,
     _validate_existing_sources,
+    _validate_okf_timestamp,
     _validate_source_entry,
 )
 
@@ -131,7 +131,6 @@ _VERIFIED_REQUIRES_BOTH = (
     "verification event requires both 'by' and 'at' (OKF v0.3 §5.2); "
     "an event missing either is ignored"
 )
-_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][\w-]*)\s*:")
 _SCHEMED_ACTOR = re.compile(r"[^\s:]+:\S+")
 _NO_TRUST_CUTOFF = object()
@@ -306,7 +305,7 @@ def _generated_findings(
     by_finding = _actor_finding(generated.get("by"), "generated.by", line)
     if by_finding is not None:
         findings.append(by_finding)
-    if "at" not in generated:
+    if "at" not in generated or _timestamp_absent(generated.get("at")):
         findings.append(
             _shape_finding("warning", _GENERATED_AT_ABSENT, "generated.at", line)
         )
@@ -396,9 +395,9 @@ def _verified_event_findings(
 
 
 def _timestamp_absent(value: Any) -> bool:
-    """Null and empty string are the same as an absent key (OKF v0.3 §11.2)."""
+    """Null, an empty string, and an empty list are an absent key (OKF v0.3 §11.2)."""
 
-    return value is None or value == ""
+    return value is None or value == "" or value == [] or value == ()
 
 
 def _status_findings(status: Any, line: int | None) -> tuple[ValidationFinding, ...]:
@@ -426,29 +425,6 @@ def _stale_after_findings(
     return (_shape_finding("error", message, "stale_after", line),)
 
 
-def _validate_okf_timestamp(path: Path, value: Any, *, field_name: str) -> datetime:
-    """Accept a date (start of that UTC day) or an offset-aware datetime.
-
-    OKF v0.3 §5 replaces the v0.2 errata that rejected date-only values.
-    A datetime with no offset stays invalid.
-    """
-
-    if isinstance(value, datetime):
-        return _validate_datetime_value(path, value, field_name=field_name)
-    if isinstance(value, date):
-        return datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
-    if isinstance(value, str) and _DATE_ONLY.fullmatch(value):
-        try:
-            parsed = date.fromisoformat(value)
-        except ValueError as exc:
-            raise DocumentChangePlanningError(
-                path,
-                f"{field_name} must be an ISO 8601 date (YYYY-MM-DD): {value!r} ({exc})",
-            ) from exc
-        return datetime(parsed.year, parsed.month, parsed.day, tzinfo=timezone.utc)
-    return _validate_datetime_value(path, value, field_name=field_name)
-
-
 def status_is_stable(status: Any) -> bool:
     """Return whether ``status`` counts as stable for current-knowledge filters.
 
@@ -456,7 +432,7 @@ def status_is_stable(status: Any) -> bool:
     other value, including an unknown string, is not stable.
     """
 
-    return status is None or status == "" or status == "stable"
+    return _timestamp_absent(status) or status == "stable"
 
 
 def concept_trust_tier(frontmatter: Mapping[str, Any]) -> str:
@@ -485,7 +461,7 @@ def concept_trust_tier(frontmatter: Mapping[str, Any]) -> str:
 
 
 def _trust_cutoff(generated: Any, present: bool) -> datetime | None | object:
-    if not present or generated in (None, ""):
+    if not present or _timestamp_absent(generated):
         return _NO_TRUST_CUTOFF
     if not isinstance(generated, Mapping):
         return None

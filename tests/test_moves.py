@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from markdown_it import MarkdownIt
@@ -341,19 +342,19 @@ def test_move_concept_index_refresh_refuses_on_conflict(
     new = tmp_path / "sub2" / "new.md"
     _write(tmp_path / "sub2" / "index.md", "stale placeholder\n")
 
-    real_plan_document_change = moves_module.plan_document_change
+    real_plan_document_change = moves_module.plan_document_change_from_reader
 
     def racing_plan_document_change(
-        bundle: BundleConfig, path: Path, proposed_content: str
+        bundle: BundleConfig, path: Path, build_proposed_content: Any
     ) -> DocumentChangePlan:
-        plan = real_plan_document_change(bundle, path, proposed_content)
+        plan = real_plan_document_change(bundle, path, build_proposed_content)
         # Simulate a concurrent edit to this directory's index.md landing
         # between planning and apply.
         Path(path).write_text("concurrently modified\n", encoding="utf-8")
         return plan
 
     monkeypatch.setattr(
-        moves_module, "plan_document_change", racing_plan_document_change
+        moves_module, "plan_document_change_from_reader", racing_plan_document_change
     )
 
     sub1_index = tmp_path / "sub1" / "index.md"

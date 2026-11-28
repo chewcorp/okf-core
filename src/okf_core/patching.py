@@ -852,6 +852,33 @@ def _validate_datetime_value(path: Path, value: Any, *, field_name: str) -> date
     return candidate
 
 
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_okf_timestamp(path: Path, value: Any, *, field_name: str) -> datetime:
+    """Accept a date (start of that UTC day) or an offset-aware datetime.
+
+    OKF v0.3 §5 accepts a date-only timestamp. A datetime with no offset
+    stays invalid. New stamp writers still require a full datetime; this
+    helper is for values already stored in a document.
+    """
+
+    if isinstance(value, datetime):
+        return _validate_datetime_value(path, value, field_name=field_name)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
+    if isinstance(value, str) and _DATE_ONLY.fullmatch(value):
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError as exc:
+            raise DocumentChangePlanningError(
+                path,
+                f"{field_name} must be an ISO 8601 date (YYYY-MM-DD): {value!r} ({exc})",
+            ) from exc
+        return datetime(parsed.year, parsed.month, parsed.day, tzinfo=timezone.utc)
+    return _validate_datetime_value(path, value, field_name=field_name)
+
+
 def _validate_date_value(path: Path, value: Any, *, field_name: str) -> date:
     """Validate/coerce ``value`` into a ``datetime.date`` for a §5.5 ``stale_after`` field.
 
@@ -1155,7 +1182,7 @@ def _validate_verified_entry(path: Path, entry: Any, *, context: str) -> dict[st
     validated_by = _validate_actor_string(
         path, entry.get("by"), field_name=f"{context} verified entry 'by'"
     )
-    validated_at = _validate_datetime_value(
+    validated_at = _validate_okf_timestamp(
         path, entry.get("at"), field_name=f"{context} verified entry 'at'"
     )
     return {"by": validated_by, "at": validated_at}

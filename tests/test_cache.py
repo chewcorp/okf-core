@@ -803,6 +803,44 @@ def test_cache_concurrency(tmp_path: Path) -> None:
     assert not errors, f"Concurrency test failed with errors: {errors}"
 
 
+def test_cached_links_follow_a_later_okf_version_change(tmp_path: Path) -> None:
+    """A warm cache must not keep a concept id resolved under an older version.
+
+    The stored href is replayed with the bundle's current declared version.
+    After an unversioned bundle becomes 0.3, a bare path that only existed
+    via the bundle-root fallback is no longer that concept.
+    """
+
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [other](other.md).\n",
+    )
+    _write_concept(root / "other.md", "type: concept\ntitle: Other\n")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    manifest = scan_bundle(bundle)
+    warmed = build_bundle_graph(bundle, manifest=manifest)
+    assert [link.target_concept_id for link in warmed.links] == ["other"]
+
+    (root / "index.md").write_text(
+        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8"
+    )
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert [link.target_concept_id for link in again.links] == []
+    assert again.broken_links[0].target_path == (root / "topics" / "other.md").resolve()
+
+
 def test_warm_access_does_not_require_write_lock(tmp_path: Path) -> None:
     """A warm scan + graph build must not need the SQLite write lock.
 

@@ -209,10 +209,10 @@ Findings include an attribution consistency check (spec §5.1): a `[^label]` foo
 Findings also include OKF v0.2 provenance, trust, and lifecycle shape checks for `sources` (§5.1), `generated` and `verified` (§5.2), `status` (§5.4), and `stale_after` (§5.5). Absent fields, extra keys, and optional source credibility signals are not findings. Malformed values are errors:
 
 - `sources` must be a list of mappings with a non-empty string `resource` and, when `id` is present and not null, a non-empty string `id` (`id: null` is omitted, matching `source-add`; an unquoted YAML date is not a string).
-- `generated` must be a mapping with a string `by` and, when present, an ISO 8601 datetime `at` with a UTC offset.
-- `verified` must be a list of `{by, at}` events, or one bare `{by, at}` mapping, with a string `by` and an ISO 8601 datetime `at` with a UTC offset.
-- `status` must be a string.
-- `stale_after`, `generated.at`, and `verified[].at` must be an offset-aware instant or a `YYYY-MM-DD` date. A date-only value is the start of that day in UTC. An offset-naive timestamp is an error.
+- `generated` must be a mapping with a string `by`. `generated.at`, when present and not null, is a `YYYY-MM-DD` date or an ISO 8601 datetime with a UTC offset. A date is the start of that day in UTC. An offset-naive timestamp is an error. A missing, null, or empty `at` is a warning.
+- `verified` must be a list of `{by, at}` events, or one bare `{by, at}` mapping. Each present `at` is a date or an offset-aware datetime, with the same date-only meaning. An event missing `by` or `at` is a warning and does not count.
+- `status` must be a string. A null, empty string, or empty list is the same as an absent status, which means `stable`.
+- `stale_after` is a date or an offset-aware instant. An offset-naive timestamp is an error.
 
 Actor strings using either `scheme:id` or the OKF `<producer>/<version>` convention are accepted without warning. Other actor strings, unknown status strings (anything other than `draft`, `stable`, or `deprecated`; an unknown value is not treated as `stable`), a missing `generated.at`, and a verification event missing `by` or `at` are advisory warnings. Validation does not rewrite those values. The stamp writers still enforce their own actor and status vocabularies. `line` is the line of the top-level key when it appears at column 0 in the frontmatter block. `concept_trust_tier` counts only verifications whose `at` is on or after `generated.at`.
 

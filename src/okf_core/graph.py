@@ -667,6 +667,8 @@ def _path_field_references(frontmatter: Mapping[str, Any]) -> tuple[str, ...]:
         if isinstance(nested, Mapping):
             _append_path_reference(found, nested.get("resource"))
     sources = frontmatter.get("sources")
+    if isinstance(sources, Mapping):
+        sources = (sources,)
     if isinstance(sources, (list, tuple)):
         for source in sources:
             if isinstance(source, Mapping):

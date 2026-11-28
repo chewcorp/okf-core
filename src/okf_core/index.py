@@ -119,6 +119,51 @@ def render_index_document(
     return serialize_concept_document(ConceptDocument(frontmatter=fields, body=body))
 
 
+def render_root_index_preserving_frontmatter(
+    body: str,
+    bundle: BundleConfig,
+    target_dir: Path,
+    existing_content: str,
+    *,
+    force: bool,
+) -> str:
+    """Render ``index.md`` from the same bytes a write plan just read.
+
+    The root index keeps every frontmatter key except ``okf_version``, which
+    follows the configured version, then ``--force``, then the declaration in
+    ``existing_content``. Subdirectory indexes stay body-only. Call this from
+    the write planner's reader so a concurrent edit is part of both the
+    proposal and the baseline hash.
+    """
+
+    if target_dir.resolve() != bundle.bundle_root.resolve():
+        return body
+    version = bundle.okf_version
+    frontmatter: dict[str, Any] = {}
+    if existing_content:
+        frontmatter, declared = _root_frontmatter_and_version(existing_content)
+        if version is None and not force:
+            version = declared
+    return render_index_document(body, okf_version=version, frontmatter=frontmatter)
+
+
+def _root_frontmatter_and_version(content: str) -> tuple[dict[str, Any], str | None]:
+    try:
+        document = parse_concept_document(content)
+    except DocumentParseError:
+        return {}, None
+    frontmatter = {
+        key: value
+        for key, value in document.frontmatter.items()
+        if key != "okf_version"
+    }
+    try:
+        declared = declared_okf_version(content)
+    except OkfVersionError:
+        declared = None
+    return frontmatter, declared
+
+
 def preserved_root_index_frontmatter(
     bundle: BundleConfig, target_dir: Path
 ) -> dict[str, Any]:

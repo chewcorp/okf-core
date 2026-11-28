@@ -70,15 +70,58 @@ def _construct_yaml12_int(loader: yaml.SafeLoader, node: ScalarNode) -> int:
 
     PyYAML's own int constructor treats a leading zero as octal. Core schema
     decimal integers keep that zero (``010`` is ten) and use ``0o`` for octal.
+    A value the tag cannot parse becomes a constructor error, which the
+    document parser reports, instead of an uncaught ``ValueError``.
     """
 
     value = str(loader.construct_scalar(node))
     sign = -1 if value[:1] == "-" else 1
     if value[:1] in "+-":
         value = value[1:]
-    if value[:2].lower() in {"0o", "0x"}:
-        return sign * int(value, 0)
-    return sign * int(value, 10)
+    try:
+        if value[:2].lower() in {"0o", "0x"}:
+            return sign * int(value, 0)
+        return sign * int(value, 10)
+    except ValueError as exc:
+        raise ConstructorError(
+            None,
+            None,
+            f"invalid YAML 1.2 integer: {value!r}",
+            node.start_mark,
+        ) from exc
+
+
+def _yaml12_plain_scalar_is_not_a_string(value: str) -> bool:
+    """Return whether a plain scalar would not load back as a string.
+
+    The reader uses YAML 1.2 core plus native timestamps. A dumped string
+    must be quoted when that reader would otherwise turn it into a number,
+    boolean, null, or timestamp.
+    """
+
+    if value in {"~", "null", "Null", "NULL"}:
+        return True
+    if (
+        _YAML12_BOOL.fullmatch(value)
+        or _YAML12_INT.fullmatch(value)
+        or _YAML12_FLOAT.fullmatch(value)
+    ):
+        return True
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[Tt ].*)?", value))
+
+
+def _represent_yaml12_str(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
+    node = yaml.representer.SafeRepresenter.represent_str(dumper, data)
+    if node.style is None and _yaml12_plain_scalar_is_not_a_string(data):
+        node.style = "'"
+    return node
+
+
+class _Yaml12SafeDumper(yaml.SafeDumper):
+    """Safe dumper that quotes strings the v0.3 reader would not keep as strings."""
+
+
+_Yaml12SafeDumper.add_representer(str, _represent_yaml12_str)
 
 
 def _install_yaml12_core(loader_cls: type[yaml.SafeLoader]) -> None:
@@ -173,8 +216,9 @@ def serialize_concept_document(document: ConceptDocument) -> str:
     if not document.frontmatter:
         return document.body
 
-    yaml_source = yaml.safe_dump(
+    yaml_source = yaml.dump(
         document.frontmatter,
+        Dumper=_Yaml12SafeDumper,
         allow_unicode=True,
         default_flow_style=False,
         sort_keys=False,

@@ -226,11 +226,18 @@ def parse_log(content: str) -> ParsedLog:
 
 
 def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
-    """OKF v0.3 §9: ``log.md`` has no frontmatter."""
+    """OKF v0.3 §9: ``log.md`` has no frontmatter.
 
-    if content.startswith(("---\n", "---\r\n")):
-        return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
-    return None
+    A frontmatter block is an opening ``---`` line and a later closing
+    ``---`` line. A single leading ``---`` is a Markdown thematic break.
+    """
+
+    lines = content.splitlines()
+    if not lines or lines[0] != "---":
+        return None
+    if "---" not in lines[1:]:
+        return None
+    return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
 
 
 def _partition_top_level_blocks(tokens: Sequence[Any]) -> list[TopLevelBlock]:

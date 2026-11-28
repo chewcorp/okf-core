@@ -16,6 +16,7 @@ from okf_core import (
     concept_trust_tier,
     parse_concept_document,
     parse_log,
+    serialize_concept_document,
     status_is_stable,
     validate_bundle,
     validate_concept_document_with_profile,
@@ -24,7 +25,8 @@ from okf_core.cli import cli
 from okf_core.config import load_config
 from okf_core.documents import ConceptDocument
 from okf_core.logs import log_conformance_findings
-from okf_core.validation import _provenance_lifecycle_findings, _validate_okf_timestamp
+from okf_core.patching import _validate_okf_timestamp
+from okf_core.validation import _provenance_lifecycle_findings
 
 
 def _bundle(root: Path) -> BundleConfig:
@@ -149,6 +151,27 @@ def test_verification_on_or_after_generated_at_can_be_human_reviewed() -> None:
     assert concept_trust_tier(frontmatter) == "human-reviewed"
 
 
+def test_stamp_verified_accepts_date_only_history(tmp_path: Path) -> None:
+    from okf_core.patching import plan_stamp_verified
+
+    path = tmp_path / "note.md"
+    path.write_text(
+        "---\n"
+        "type: concept\n"
+        "verified:\n"
+        "  - { by: human:ada, at: 2026-06-20 }\n"
+        "---\n"
+        "Body\n",
+        encoding="utf-8",
+    )
+
+    plan = plan_stamp_verified(
+        _bundle(tmp_path), path, "process:nightly", at="2026-06-21T00:00:00Z"
+    )
+
+    assert plan.changed is True
+
+
 def test_date_only_timestamp_is_start_of_day_utc() -> None:
     instant = _validate_okf_timestamp(
         Path("note.md"), "2026-06-30", field_name="generated.at"
@@ -183,6 +206,66 @@ def test_incomplete_verification_is_a_warning_and_does_not_count() -> None:
 )
 def test_unknown_status_is_not_stable(status: str | None, stable: bool) -> None:
     assert status_is_stable(status) is stable
+
+
+def test_leading_thematic_break_is_not_log_frontmatter() -> None:
+    content = (
+        "---\n\n"
+        "# Directory Update Log\n\n"
+        "## 2026-05-22\n"
+        "* **Update**: Added a note.\n"
+    )
+
+    parsed = parse_log(content)
+
+    assert parsed.problems == ()
+    assert log_conformance_findings(parsed) == ()
+
+
+def test_quoted_string_survives_index_serialization() -> None:
+    document = parse_concept_document(
+        "---\nokf_version: '0.3'\nx-release: '1e3'\n---\n# Index\n"
+    )
+    dumped = serialize_concept_document(document)
+    again = parse_concept_document(dumped)
+
+    assert again.frontmatter["x-release"] == "1e3"
+
+
+def test_explicit_binary_integer_tag_is_a_parse_error() -> None:
+    from okf_core.documents import DocumentParseError
+
+    with pytest.raises(DocumentParseError):
+        parse_concept_document("---\ntype: concept\nflag: !!int 0b10\n---\nBody\n")
+
+
+def test_empty_status_list_is_stable() -> None:
+    assert status_is_stable([]) is True
+
+
+def test_null_generated_at_is_a_warning() -> None:
+    findings = _provenance_lifecycle_findings(
+        Path("note.md"),
+        "---\ntype: concept\ngenerated: { by: human:ada, at: null }\n---\nBody\n",
+    )
+
+    assert [(finding.severity, finding.field) for finding in findings] == [
+        ("warning", "generated.at")
+    ]
+
+
+def test_bare_sources_mapping_is_a_path_field_edge(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _concept(
+        root / "topics" / "note.md",
+        frontmatter="sources:\n  resource: neighbor.md",
+    )
+    _concept(root / "topics" / "neighbor.md")
+    _declare(root, "0.3")
+
+    graph = build_bundle_graph(_bundle(root))
+
+    assert [link.target_concept_id for link in graph.links] == ["topics/neighbor"]
 
 
 def test_log_md_frontmatter_is_a_conformance_error() -> None:

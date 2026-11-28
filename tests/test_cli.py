@@ -1746,17 +1746,21 @@ def test_index_reports_write_conflict_and_does_not_overwrite(
     _write_concept(tmp_path / "example.md", title="Example")
     (tmp_path / "index.md").write_text("stale placeholder\n", encoding="utf-8")
 
-    real_plan_document_change = cli_module.plan_document_change
+    real_plan_document_change = cli_module.plan_document_change_from_reader
 
     def racing_plan_document_change(
-        bundle: Any, path: Path, proposed_content: str, **kwargs: Any
+        bundle: Any, path: Path, build_proposed_content: Any, **kwargs: Any
     ):
-        plan = real_plan_document_change(bundle, path, proposed_content, **kwargs)
+        plan = real_plan_document_change(
+            bundle, path, build_proposed_content, **kwargs
+        )
         # Simulate a concurrent edit landing between planning and apply.
         Path(path).write_text("concurrently modified\n", encoding="utf-8")
         return plan
 
-    monkeypatch.setattr(cli_module, "plan_document_change", racing_plan_document_change)
+    monkeypatch.setattr(
+        cli_module, "plan_document_change_from_reader", racing_plan_document_change
+    )
 
     result = _runner().invoke(cli, ["index", "--config", str(config_path)])
 
@@ -1793,21 +1797,25 @@ def test_index_reports_clean_error_when_symlink_swapped_before_planning(
     other_path = tmp_path / "other.md"
     other_path.write_text("Other\n", encoding="utf-8", newline="\n")
 
-    real_plan_document_change = cli_module.plan_document_change
+    real_plan_document_change = cli_module.plan_document_change_from_reader
 
     def racing_plan_document_change(
-        bundle: Any, path: Path, proposed_content: str, **kwargs: Any
+        bundle: Any, path: Path, build_proposed_content: Any, **kwargs: Any
     ):
         # Simulate the target being replaced by a symlink between the
         # earlier informational scan and this, the real planning call --
-        # this makes plan_document_change itself raise
-        # DocumentChangePlanningError (from _resolve_existing_target's own
-        # symlink check), not DocumentChangeConflictError.
+        # this makes planning itself raise DocumentChangePlanningError
+        # (from _resolve_existing_target's own symlink check), not
+        # DocumentChangeConflictError.
         Path(path).unlink()
         Path(path).symlink_to(other_path)
-        return real_plan_document_change(bundle, path, proposed_content, **kwargs)
+        return real_plan_document_change(
+            bundle, path, build_proposed_content, **kwargs
+        )
 
-    monkeypatch.setattr(cli_module, "plan_document_change", racing_plan_document_change)
+    monkeypatch.setattr(
+        cli_module, "plan_document_change_from_reader", racing_plan_document_change
+    )
 
     result = _runner().invoke(cli, ["index", "--config", str(config_path)])
 

@@ -12,7 +12,12 @@ from urllib.parse import unquote, urlsplit
 
 from okf_core.cache_db import CacheDatabase, _write_transaction
 from okf_core.config import BundleConfig
-from okf_core.graph import BundleGraph, ConceptLink, compute_pagerank
+from okf_core.graph import (
+    BundleGraph,
+    ConceptLink,
+    _is_ignored_reserved_path,
+    compute_pagerank,
+)
 from okf_core.hooks import hookimpl
 from okf_core.index import bundle_declared_okf_version
 from okf_core.manifest import (
@@ -20,7 +25,7 @@ from okf_core.manifest import (
     ConceptManifestEntry,
     _freeze_value,
 )
-from okf_core.paths import resolve_okf_path
+from okf_core.paths import ConceptPathError, path_to_concept_id, resolve_okf_path
 
 
 class SqliteCachePlugin:
@@ -44,6 +49,17 @@ class SqliteCachePlugin:
         self._concept_ops: dict[str, tuple[str, tuple[Any, ...]]] = {}
         self._link_ops: dict[str, list[ConceptLink]] = {}
         self._active = False
+        self._declared_version_cache: tuple[Path, tuple[int, int] | None] | None = None
+
+    def _cached_declared_version(self, bundle: BundleConfig) -> tuple[int, int] | None:
+        """Read the root index version once per graph or scan phase."""
+
+        cached = self._declared_version_cache
+        if cached is not None and cached[0] == bundle.bundle_root:
+            return cached[1]
+        version = bundle_declared_okf_version(bundle)
+        self._declared_version_cache = (bundle.bundle_root, version)
+        return version
 
     def _connect(self) -> sqlite3.Connection:
         return self.db.connect()
@@ -82,6 +98,7 @@ class SqliteCachePlugin:
         self._concept_ops = {}
         self._link_ops = {}
         self._active = False
+        self._declared_version_cache = None
         if self._conn is not None:
             try:
                 self._conn.close()
@@ -376,8 +393,8 @@ class SqliteCachePlugin:
             rows = cursor.fetchall()
 
             links = []
-            okf_version = bundle_declared_okf_version(bundle)
-            for target_concept_id, text, target in rows:
+            okf_version = self._cached_declared_version(bundle)
+            for _stored_concept_id, text, target in rows:
                 parsed = urlsplit(target)
                 # Mirror graph.py's _resolve_concept_link decoding exactly,
                 # including per-segment decoding, so a cached target_path
@@ -400,6 +417,17 @@ class SqliteCachePlugin:
                     # would never have resolved to a real target, so skip it.
                     continue
 
+                # The stored concept id was resolved under whatever version
+                # was declared when the row was written. The href is the
+                # stable fact; the id is derived again so a later
+                # okf_version change cannot keep pointing at the old concept.
+                try:
+                    resolved_id = path_to_concept_id(target_path, bundle)
+                except ConceptPathError:
+                    if _is_ignored_reserved_path(target_path, bundle):
+                        continue
+                    resolved_id = None
+
                 links.append(
                     ConceptLink(
                         source_concept_id=entry.concept_id,
@@ -407,7 +435,7 @@ class SqliteCachePlugin:
                         text=text,
                         target=target,
                         target_path=target_path,
-                        target_concept_id=target_concept_id,
+                        target_concept_id=resolved_id,
                     )
                 )
             return links

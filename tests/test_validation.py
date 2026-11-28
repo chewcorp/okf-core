@@ -484,7 +484,7 @@ def test_validate_bundle_warns_when_generated_omits_at(tmp_path: Path) -> None:
     )
 
 
-def test_validate_bundle_errors_when_generated_at_is_null(tmp_path: Path) -> None:
+def test_validate_bundle_warns_when_generated_at_is_null(tmp_path: Path) -> None:
     config, bundle, docs_root = _default_docs_bundle(tmp_path)
     concept = docs_root / "generated.md"
     _write_concept(
@@ -494,12 +494,14 @@ def test_validate_bundle_errors_when_generated_at_is_null(tmp_path: Path) -> Non
 
     findings = validate_bundle(bundle, config)
 
-    assert len(findings[concept]) == 1
-    finding = findings[concept][0]
-    assert finding.severity == "error"
-    assert finding.field == "generated.at"
-    assert finding.line == 3
-    assert "datetime" in finding.message
+    assert findings[concept] == (
+        ValidationFinding(
+            severity="warning",
+            message=_GENERATED_AT_ABSENT,
+            field="generated.at",
+            line=3,
+        ),
+    )
 
 
 def test_shape_check_reports_unparseable_frontmatter(tmp_path: Path) -> None:
