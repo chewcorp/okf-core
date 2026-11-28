@@ -360,9 +360,10 @@ def validate(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     for OKF v0.2 §9 date-heading format (ISO 8601 YYYY-MM-DD) and newest-first
     section order (error severity; affects the exit code). When present, the v0.2
     fields `sources`, `generated`, `verified`, `status`, and `stale_after`
-    are checked for spec shape (errors). A `generated` record that omits
-    `at`, and a calendar-date `stale_after`, are warnings. Emits findings as
-    JSON unless quiet is True.
+    are checked for malformed values (errors). Actor strings outside the
+    `scheme:id` convention, unknown status strings, unmatched footnotes,
+    missing `generated.at`, and calendar-date `stale_after` are warnings.
+    Emits findings as JSON unless quiet is True.
     """
     cfg, bundle = _load(config_path, bundle_name)
     findings = validate_bundle(bundle, cfg)

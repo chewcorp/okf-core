@@ -33,14 +33,11 @@ from okf_core.manifest import (
     scan_bundle,
 )
 from okf_core.patching import (
-    _validate_actor_string,
+    _VALID_STATUS_VALUES,
     _validate_date_value,
     _validate_datetime_value,
     _validate_existing_sources,
-    _validate_existing_verified,
     _validate_source_entry,
-    _validate_status_value,
-    _validate_verified_entry,
 )
 
 if TYPE_CHECKING:
@@ -61,10 +58,9 @@ def validate_bundle(
 
     Concept checks also include OKF v0.2 provenance, trust, and lifecycle
     shape (``sources``, ``generated``, ``verified``, ``status``,
-    ``stale_after``) via the same validators the stamp and source-upsert
-    writes use. Spec-shape violations are errors. Two spec-permissive
-    oddities are warnings: ``generated`` with no ``at``, and a calendar-date
-    ``stale_after``. See ``_provenance_lifecycle_findings``.
+    ``stale_after``). Malformed fields are errors; off-convention actor
+    strings, unknown status strings, and unmatched footnotes are advisory.
+    See ``_provenance_lifecycle_findings`` for the other shape advisories.
     """
     findings: dict[Path, tuple[ValidationFinding, ...]] = {}
 
@@ -125,9 +121,6 @@ def validate_bundle(
     return findings
 
 
-# Spec-permissive oddities. Shape violations use the write-path validators'
-# own messages and are errors; these two are warnings because the spec does
-# not treat them as malformed.
 _GENERATED_AT_ABSENT = (
     "generated.at is absent; only generated.by is required (OKF v0.2 §5.2). "
     "When at is present it must be an ISO 8601 datetime with a UTC offset"
@@ -139,6 +132,7 @@ _STALE_AFTER_CALENDAR_DATE = (
     "an error"
 )
 _TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][\w-]*)\s*:")
+_SCHEMED_ACTOR = re.compile(r"[^\s:]+:\S+")
 
 
 def _provenance_lifecycle_findings(
@@ -147,31 +141,31 @@ def _provenance_lifecycle_findings(
 ) -> tuple[ValidationFinding, ...]:
     """Check OKF v0.2 §5 provenance, trust, and lifecycle field shapes.
 
-    Reuses the stamp and source-upsert validators (``_validate_source_entry``,
-    ``_validate_actor_string``, ``_validate_datetime_value``,
-    ``_validate_verified_entry``, ``_validate_status_value``,
-    ``_validate_date_value``). Absent fields are not findings (§11: missing
-    optional families are legal). Extra keys and source credibility signals
-    (``author``, ``usage_count``, ``last_modified``, ``usage_window``) are
+    Reuses write-side checks for sources and dates without imposing the
+    stamp writers' strict actor and status vocabularies. Absent fields
+    are not findings (§11: missing optional families are legal). Extra keys
+    and source credibility signals (``author``, ``usage_count``,
+    ``last_modified``, ``usage_window``) are
     not findings either: the source-upsert validator does not schema-check
     them, and §11 says unknown keys must not reject a bundle.
 
     Severity:
 
-    * **Error** — a present value the reused validator rejects. ``sources``
+    * **Error** — a malformed field. ``sources``
       must be a list of mappings with a non-empty string ``resource`` and,
       when ``id`` is present and not null, a non-empty string ``id``
       (``id: null`` is omitted). ``generated`` must
-      be a mapping whose ``by`` is an actor (§7) and whose ``at``, when
+      be a mapping whose ``by`` is a string and whose ``at``, when
       present, is an offset-aware ISO 8601 datetime; an offset-naive
       timestamp is an error. ``verified`` must be a list of ``{by, at}``
-      events or one bare mapping (§5.2's shorthand is valid, not an error).
-      ``status`` must be ``draft``, ``stable``, or ``deprecated``.
+      events or one bare mapping (§5.2's shorthand), with a string ``by``
+      and an offset-aware ``at``. ``status`` must be a string.
       ``stale_after`` must be a calendar date or an offset-aware instant;
       anything else is an error.
-    * **Warning** — ``generated`` omits ``at`` (only ``by`` is required), and
-      ``stale_after`` is a ``YYYY-MM-DD`` calendar date (the spec's shape is
-      an absolute instant; the stamp writer emits a date).
+    * **Warning** — an actor string is not shaped like ``scheme:id``,
+      a status string is not ``draft``, ``stable``, or ``deprecated``,
+      ``generated`` omits ``at`` (only ``by`` is required), or
+      ``stale_after`` is a ``YYYY-MM-DD`` calendar date (the stamp writer emits a date).
 
     ``line`` is the 1-based line of the top-level key in ``content`` when
     that key is written at column 0 in the frontmatter block, else ``None``.
@@ -210,7 +204,7 @@ def _provenance_lifecycle_findings(
         )
     if "status" in frontmatter:
         findings.extend(
-            _status_findings(path, frontmatter["status"], key_lines.get("status"))
+            _status_findings(frontmatter["status"], key_lines.get("status"))
         )
     if "stale_after" in frontmatter:
         findings.extend(
@@ -247,7 +241,7 @@ def _thaw_lists(value: Any) -> Any:
     ``scan_bundle`` freezes frontmatter (lists become tuples, mappings
     become ``MappingProxyType``, dates and datetimes become ISO strings).
     The write-path validators accept ISO strings, but they require a real
-    ``list`` for ``sources`` and ``verified``.
+    ``list`` for ``sources``.
     """
     if isinstance(value, tuple):
         return [_thaw_lists(item) for item in value]
@@ -305,13 +299,9 @@ def _generated_findings(
             ),
         )
     findings: list[ValidationFinding] = []
-    by_message = _rejected(
-        lambda: _validate_actor_string(
-            path, generated.get("by"), field_name="generated.by"
-        )
-    )
-    if by_message is not None:
-        findings.append(_shape_finding("error", by_message, "generated.by", line))
+    by_finding = _actor_finding(generated.get("by"), "generated.by", line)
+    if by_finding is not None:
+        findings.append(by_finding)
     if "at" not in generated:
         findings.append(
             _shape_finding("warning", _GENERATED_AT_ABSENT, "generated.at", line)
@@ -327,42 +317,80 @@ def _generated_findings(
     return tuple(findings)
 
 
+def _actor_finding(
+    value: Any, field: str, line: int | None
+) -> ValidationFinding | None:
+    if not isinstance(value, str):
+        return _shape_finding(
+            "error", f"{field} must be a string: {value!r}", field, line
+        )
+    if not _SCHEMED_ACTOR.fullmatch(value):
+        return _shape_finding(
+            "warning",
+            f"{field} does not use the scheme:id convention: {value!r}",
+            field,
+            line,
+        )
+    return None
+
+
 def _verified_findings(
     path: Path, verified: Any, line: int | None
 ) -> tuple[ValidationFinding, ...]:
-    thawed = _thaw_lists(verified)
-    if isinstance(thawed, list):
-        return _verified_entry_findings(path, thawed, line)
-    if isinstance(thawed, Mapping):
-        return _verified_entry_findings(path, [thawed], line)
-    message = _rejected(lambda: _validate_existing_verified(path, thawed))
-    if message is None:
-        return ()
-    return (_shape_finding("error", message, "verified", line),)
+    if isinstance(verified, Mapping):
+        verified = [verified]
+    if not isinstance(verified, list):
+        return (
+            _shape_finding(
+                "error",
+                f"Existing 'verified' frontmatter must be a mapping or list, got {verified!r}",
+                "verified",
+                line,
+            ),
+        )
+    return tuple(
+        finding
+        for entry in verified
+        for finding in _verified_event_findings(path, entry, line)
+    )
 
 
-def _verified_entry_findings(
-    path: Path, entries: list[Any], line: int | None
+def _verified_event_findings(
+    path: Path, entry: Any, line: int | None
 ) -> tuple[ValidationFinding, ...]:
-    findings: list[ValidationFinding] = []
-    for entry in entries:
-        message = _verified_entry_problem(path, entry)
-        if message is not None:
-            findings.append(_shape_finding("error", message, "verified", line))
+    if not isinstance(entry, Mapping):
+        return (
+            _shape_finding(
+                "error",
+                f"Existing verified entry must be a mapping: {entry!r}",
+                "verified",
+                line,
+            ),
+        )
+    by_finding = _actor_finding(entry.get("by"), "verified.by", line)
+    at_message = _rejected(
+        lambda: _validate_datetime_value(
+            path, entry.get("at"), field_name="Existing verified entry 'at'"
+        )
+    )
+    findings = [by_finding] if by_finding is not None else []
+    if at_message is not None:
+        findings.append(_shape_finding("error", at_message, "verified", line))
     return tuple(findings)
 
 
-def _verified_entry_problem(path: Path, entry: Any) -> str | None:
-    return _rejected(lambda: _validate_verified_entry(path, entry, context="Existing"))
-
-
-def _status_findings(
-    path: Path, status: Any, line: int | None
-) -> tuple[ValidationFinding, ...]:
-    message = _rejected(lambda: _validate_status_value(path, status))
-    if message is None:
-        return ()
-    return (_shape_finding("error", message, "status", line),)
+def _status_findings(status: Any, line: int | None) -> tuple[ValidationFinding, ...]:
+    if not isinstance(status, str):
+        return (
+            _shape_finding(
+                "error", f"status must be a string: {status!r}", "status", line
+            ),
+        )
+    if status not in _VALID_STATUS_VALUES:
+        return (
+            _shape_finding("warning", f"Unknown status: {status!r}", "status", line),
+        )
+    return ()
 
 
 def _stale_after_findings(

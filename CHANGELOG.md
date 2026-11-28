@@ -6,14 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-28
+
 ### Added
 
 - **`[bundles.<name>.source]`** (`BundleSource` on `BundleConfig`, `load_config`, `okf list-bundles`): a bundle may declare a git `url`, an optional `ref` (branch, tag, or full 40-character commit SHA; omitted means the upstream default branch and stays unresolved), and an optional `subpath`. Unknown source keys, a missing or empty `url`, a `scheme://` URL other than `file://` with no host, and an empty, whitespace-only, or leading-`-` `ref` fail closed with `ConfigError` (CLI exit 2). `list-bundles` emits `source` (`null` when the bundle has none). Loading the table does not fetch or pin. (CCP-1105)
-- **v0.2 provenance, trust, and lifecycle shape checks in `validate_bundle` / `okf validate`**: a present `sources`, `generated`, `verified`, `status`, or `stale_after` value is checked with the same validators as `source_upsert` and the `stamp-*` writes. Spec-shape violations are errors, including an offset-naive timestamp and an unknown `status`. The check parses the document rather than the scan's stringified frontmatter, so an unquoted YAML date does not pass a string field. A `generated` record that omits `at`, and a calendar-date `stale_after`, are warnings. Absent fields, extra keys, and source credibility signals are not findings. The attribution consistency check is unchanged. (#221)
+- **v0.2 provenance, trust, and lifecycle shape checks in `validate_bundle` / `okf validate`**: present `sources`, `generated`, `verified`, `status`, and `stale_after` values are checked for malformed shapes, including offset-naive timestamps. The check parses the document rather than the scan's stringified frontmatter, so an unquoted YAML date does not pass a string field. A `generated` record that omits `at`, and a calendar-date `stale_after`, are warnings. Absent fields, extra keys, and source credibility signals are not findings. (#221)
 
 ### Fixed
 
 - `okf validate` and `validate_bundle` check `log.md` conformance only within the bundle's configured include scope. (#250)
+- `okf validate` accepts any `scheme:id` actor without warning and no longer rejects other actor strings, unknown status strings, or footnotes without matching source IDs. Stamp writers keep their strict vocabulary. (CCP-1176, #252)
 
 ## [0.6.0] - 2026-11-15
 
@@ -241,7 +244,8 @@ Initial release.
 - **`generate_index()` / `parse_index()`**: produce and parse conformant `index.md` files; entries grouped by type and sorted alphabetically; round-trips without loss.
 - **CLI (`okf`)**: `scan`, `validate`, `index` commands. JSON to stdout, summary to stderr, exit 2 on config/usage errors.
 
-[Unreleased]: https://github.com/xchewtoyx/okf-core/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/xchewtoyx/okf-core/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/xchewtoyx/okf-core/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/xchewtoyx/okf-core/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/xchewtoyx/okf-core/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/xchewtoyx/okf-core/compare/v0.5.0-alpha.1...v0.5.0

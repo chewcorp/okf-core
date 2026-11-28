@@ -313,6 +313,45 @@ def test_validate_no_findings_exits_zero(tmp_path: Path) -> None:
     assert data["findings"] == {}
 
 
+@pytest.mark.parametrize(
+    ("frontmatter", "body", "warning_field", "message_part"),
+    [
+        pytest.param(
+            "generated: { by: agent:cursor, at: 2026-06-20T22:53:05Z }\n"
+            "verified:\n  - { by: grok-ops, at: 2026-06-25T09:00:00Z }\n",
+            "Body\n",
+            "verified.by",
+            "grok-ops",
+            id="actors",
+        ),
+        pytest.param(
+            "status: approved\n", "Body\n", "status", "approved", id="unknown-status"
+        ),
+        pytest.param(
+            "", "A claim.[^missing]\n", "missing", "sources[].id", id="footnote"
+        ),
+    ],
+)
+def test_validate_advisory_findings_exit_zero(
+    tmp_path: Path, frontmatter: str, body: str, warning_field: str, message_part: str
+) -> None:
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f'[defaults]\nbundle_root = "{tmp_path}"\n', encoding="utf-8"
+    )
+    concept = tmp_path / "advisory.md"
+    content = f"---\ntype: concept\n{frontmatter}---\n{body}"
+    concept.write_text(content, encoding="utf-8")
+
+    result = _runner().invoke(cli, ["validate", "--config", str(config_path)])
+
+    assert result.exit_code == 0, result.stdout
+    (finding,) = json.loads(result.stdout)["findings"][str(concept)]
+    assert (finding["field"], finding["severity"]) == (warning_field, "warning")
+    assert message_part in finding["message"]
+    assert concept.read_text(encoding="utf-8") == content
+
+
 def test_validate_json_reports_each_malformed_v02_field(tmp_path: Path) -> None:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(
@@ -325,7 +364,7 @@ def test_validate_json_reports_each_malformed_v02_field(tmp_path: Path) -> None:
         "sources: nope\n"
         "generated: nope\n"
         "verified: nope\n"
-        "status: approved\n"
+        "status: 1\n"
         "stale_after: nope\n"
         "---\n"
         "Body\n",
