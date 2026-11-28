@@ -30,6 +30,7 @@ from okf_core.paths import concept_id_to_path, path_to_concept_id
 _DATE_FORM = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MALFORMED_DATE_HEADING_PREFIX = "skipped malformed date heading"
 _LOG_HAS_FRONTMATTER = "log.md has no frontmatter"
+_LOG_KEY_LINE = re.compile(r"^[A-Za-z_][\w-]*\s*:")
 
 
 @dataclass(frozen=True)
@@ -235,9 +236,19 @@ def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
     lines = content.splitlines()
     if not lines or lines[0] != "---":
         return None
-    if "---" not in lines[1:]:
+    if "---" in lines[1:]:
+        return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
+    # Key lines before the first heading, and no closer, are unterminated
+    # frontmatter. A thematic break is ``---`` then a heading.
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        if line.startswith("#"):
+            return None
+        if _LOG_KEY_LINE.match(line):
+            return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
         return None
-    return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
+    return None
 
 
 def _partition_top_level_blocks(tokens: Sequence[Any]) -> list[TopLevelBlock]:

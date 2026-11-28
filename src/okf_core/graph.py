@@ -693,7 +693,10 @@ def _concept_path_reference(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     reference = value.strip()
-    parsed = urlsplit(reference)
+    try:
+        parsed = urlsplit(reference)
+    except ValueError:
+        return None
     if parsed.scheme or not parsed.path:
         return None
     path = parsed.path

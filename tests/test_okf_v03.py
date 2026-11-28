@@ -208,6 +208,105 @@ def test_unknown_status_is_not_stable(status: str | None, stable: bool) -> None:
     assert status_is_stable(status) is stable
 
 
+def test_unterminated_log_frontmatter_blocks_a_rewrite(tmp_path: Path) -> None:
+    from okf_core.logs import plan_log_append
+    from okf_core.patching import DocumentChangePlanningError
+
+    root = tmp_path / "docs"
+    root.mkdir()
+    log_path = root / "log.md"
+    log_path.write_text(
+        "---\ntitle: Incident Notes\nx-owner: ops\n\n## 2026-06-20\n* **Update**: hi\n",
+        encoding="utf-8",
+    )
+    original = log_path.read_text(encoding="utf-8")
+
+    with pytest.raises(DocumentChangePlanningError, match="unparseable"):
+        plan_log_append(
+            _bundle(root), "Added a note.", date=datetime(2026, 6, 21).date()
+        )
+
+    assert log_path.read_text(encoding="utf-8") == original
+
+
+def test_stamp_verified_keeps_extension_fields_on_date_only_history(
+    tmp_path: Path,
+) -> None:
+    from okf_core.patching import plan_stamp_verified
+
+    path = tmp_path / "note.md"
+    path.write_text(
+        "---\n"
+        "type: concept\n"
+        "verified:\n"
+        "  - { by: human:ada, at: 2026-06-20, x-evidence: review-42 }\n"
+        "---\n"
+        "Body\n",
+        encoding="utf-8",
+    )
+
+    plan = plan_stamp_verified(
+        _bundle(tmp_path), path, "process:nightly", at="2026-06-21T00:00:00Z"
+    )
+    document = parse_concept_document(plan.proposed_content)
+    first = document.frontmatter["verified"][0]
+
+    assert first["at"] == datetime(2026, 6, 20).date() or str(first["at"]).startswith(
+        "2026-06-20"
+    )
+    assert first["x-evidence"] == "review-42"
+
+
+def test_malformed_source_url_does_not_abort_the_graph(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _concept(
+        root / "note.md",
+        body="See [other](other.md).\n",
+        frontmatter="sources: { resource: 'https://[::1' }",
+    )
+    _concept(root / "other.md")
+    _declare(root, "0.3")
+
+    graph = build_bundle_graph(_bundle(root))
+
+    assert [link.target_concept_id for link in graph.links] == ["other"]
+
+
+def test_empty_status_list_is_not_a_validation_error(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    concept = root / "note.md"
+    _concept(concept, frontmatter="status: []")
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(f'[defaults]\nbundle_root = "{root}"\n', encoding="utf-8")
+    config = load_config(config_path=config_path)
+
+    findings = validate_bundle(config.bundles["default"], config)
+
+    assert concept.resolve() not in findings
+    assert all(
+        finding.field != "status"
+        for path_findings in findings.values()
+        for finding in path_findings
+    )
+
+
+def test_bare_sources_mapping_validates(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    concept = root / "note.md"
+    _concept(concept, frontmatter="sources:\n  resource: https://example.com/a")
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(f'[defaults]\nbundle_root = "{root}"\n', encoding="utf-8")
+    config = load_config(config_path=config_path)
+
+    findings = validate_bundle(config.bundles["default"], config)
+
+    assert all(
+        finding.field != "sources"
+        for path_findings in findings.values()
+        for finding in path_findings
+    )
+
+
 def test_leading_thematic_break_is_not_log_frontmatter() -> None:
     content = (
         "---\n\n"

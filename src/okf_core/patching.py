@@ -1182,10 +1182,15 @@ def _validate_verified_entry(path: Path, entry: Any, *, context: str) -> dict[st
     validated_by = _validate_actor_string(
         path, entry.get("by"), field_name=f"{context} verified entry 'by'"
     )
-    validated_at = _validate_okf_timestamp(
+    # Validate ``at`` but keep the original value. A date-only timestamp and
+    # any extension keys must survive an append; the normalized instant is
+    # only for the duplicate check below.
+    _validate_okf_timestamp(
         path, entry.get("at"), field_name=f"{context} verified entry 'at'"
     )
-    return {"by": validated_by, "at": validated_at}
+    preserved = dict(entry)
+    preserved["by"] = validated_by
+    return preserved
 
 
 def _validate_existing_verified(path: Path, verified: Any) -> list[dict[str, Any]]:
@@ -1216,6 +1221,19 @@ def _validate_existing_verified(path: Path, verified: Any) -> list[dict[str, Any
     )
 
 
+def _same_verification_instant(existing: Any, candidate: Any) -> bool:
+    """Compare two ``verified.at`` values after the v0.3 date-only rule."""
+
+    if existing == candidate:
+        return True
+    try:
+        left = _validate_okf_timestamp(Path("."), existing, field_name="verified.at")
+        right = _validate_okf_timestamp(Path("."), candidate, field_name="verified.at")
+    except DocumentChangePlanningError:
+        return False
+    return left == right
+
+
 def _append_verified_event(
     current: Sequence[Mapping[str, Any]],
     candidate: Mapping[str, Any],
@@ -1233,8 +1251,10 @@ def _append_verified_event(
     existing bare-mapping value into list form. On no match, ``candidate``
     is appended to the end.
     """
+    candidate_at = candidate["at"]
     if any(
-        entry["by"] == candidate["by"] and entry["at"] == candidate["at"]
+        entry["by"] == candidate["by"]
+        and _same_verification_instant(entry.get("at"), candidate_at)
         for entry in current
     ):
         return list(current), False

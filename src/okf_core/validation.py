@@ -272,6 +272,8 @@ def _sources_findings(
     path: Path, sources: Any, line: int | None
 ) -> tuple[ValidationFinding, ...]:
     thawed = _thaw_lists(sources)
+    if isinstance(thawed, Mapping):
+        thawed = [thawed]
     if not isinstance(thawed, list):
         message = _rejected(lambda: _validate_existing_sources(path, thawed))
         if message is None:
@@ -401,6 +403,8 @@ def _timestamp_absent(value: Any) -> bool:
 
 
 def _status_findings(status: Any, line: int | None) -> tuple[ValidationFinding, ...]:
+    if _timestamp_absent(status):
+        return ()
     if not isinstance(status, str):
         return (
             _shape_finding(
