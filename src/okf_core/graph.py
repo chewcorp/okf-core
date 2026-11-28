@@ -274,6 +274,8 @@ def build_bundle_graph(
                     bundle, entry, entry_links, okf_version=okf_version
                 )
                 for link in entry_links:
+                    if not _counts_as_graph_link(link, bundle):
+                        continue
                     if link.target_concept_id in concept_ids:
                         resolved_links.append(link)
                     else:
@@ -752,8 +754,9 @@ def _resolve_concept_link(
     try:
         target_concept_id = path_to_concept_id(target_path, bundle)
     except ConceptPathError:
-        if _is_ignored_reserved_path(target_path, bundle):
-            return None
+        # Keep the href even when this version's target is reserved. The
+        # cache replays stored hrefs, and a later okf_version can resolve
+        # the same reference to a different, non-reserved path.
         target_concept_id = None
 
     return ConceptLink(
@@ -790,6 +793,15 @@ def _is_ignored_reserved_path(path: Path, bundle: BundleConfig) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _counts_as_graph_link(link: ConceptLink, bundle: BundleConfig) -> bool:
+    """A reserved in-bundle target is not a visible edge.
+
+    The link is still kept on the entry so the cache can store its href.
+    """
+
+    return not _is_ignored_reserved_path(link.target_path, bundle)
 
 
 # ---------------------------------------------------------------------------

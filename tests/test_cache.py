@@ -841,6 +841,61 @@ def test_cached_links_follow_a_later_okf_version_change(tmp_path: Path) -> None:
     assert again.broken_links[0].target_path == (root / "topics" / "other.md").resolve()
 
 
+def test_cached_links_keep_hrefs_that_fell_through_to_a_reserved_file(
+    tmp_path: Path,
+) -> None:
+    """An href dropped as reserved under 0.2 must still replay after 0.3.
+
+    The bundle-root fallback can follow a symlink onto ``log.md``. That
+    resolution is not an edge, but the href has to stay in the cache: under
+    0.3 the same reference is a missing file next to the concept, and a cold
+    graph reports it.
+    """
+
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [alias](alias.md).\n",
+    )
+    (root / "log.md").write_text("# Log\n\n## 2026-06-20\n\n- note\n", encoding="utf-8")
+    (root / "alias.md").symlink_to(root / "log.md")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    warmed = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    assert warmed.links == ()
+    assert warmed.broken_links == ()
+
+    (root / "index.md").write_text(
+        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8"
+    )
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    cold = build_bundle_graph(
+        BundleConfig(
+            name="docs",
+            bundle_root=root,
+            include=("**/*.md",),
+            exclude=(),
+            reserved_filenames=("index.md", "log.md"),
+            concept_path_strategy="relative-path",
+            okf_cache_dir=tmp_path / "cache-cold",
+        ),
+        manifest=scan_bundle(bundle),
+    )
+
+    assert [link.target for link in again.broken_links] == ["alias.md"]
+    assert [link.target for link in cold.broken_links] == ["alias.md"]
+    assert again.broken_links[0].target_path == cold.broken_links[0].target_path
+
+
 def test_warm_access_does_not_require_write_lock(tmp_path: Path) -> None:
     """A warm scan + graph build must not need the SQLite write lock.
 
