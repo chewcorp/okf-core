@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - `okf validate` and `validate_bundle` check `log.md` conformance only within the bundle's configured include scope. (#250)
-- `okf validate` accepts any `scheme:id` actor without warning and no longer rejects other actor strings, unknown status strings, or footnotes without matching source IDs. Stamp writers keep their strict vocabulary. (CCP-1176, #252)
+- `okf validate` and `validate_bundle` accept any `scheme:id` actor without warning and warn on other actor strings and unknown status strings. `check_attribution_consistency` now reports footnotes without matching source IDs as warnings. Stamp writers keep their strict vocabulary. (CCP-1176, #252)
 
 ## [0.6.0] - 2026-11-15
 
