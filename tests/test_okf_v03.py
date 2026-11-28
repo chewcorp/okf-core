@@ -621,12 +621,14 @@ def test_path_fields_follow_only_concept_paths(tmp_path: Path) -> None:
     _declare(root, "0.3")
 
     graph = build_bundle_graph(_bundle(root))
-
-    assert sorted(link.target_concept_id for link in graph.links) == [
-        "other",
-        "topics/local",
-        "topics/other",
+    resolved = [
+        link.target_concept_id
+        for link in graph.links
+        if link.target_concept_id is not None
     ]
+
+    assert len(resolved) == len(graph.links)
+    assert sorted(resolved) == ["other", "topics/local", "topics/other"]
 
 
 def test_root_index_helpers_tolerate_a_bad_declaration(tmp_path: Path) -> None:
