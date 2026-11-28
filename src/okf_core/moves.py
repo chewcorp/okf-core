@@ -17,6 +17,7 @@ from okf_core.index import (
     entries_for_directory,
     generate_index,
     okf_version_for_index_write,
+    preserved_root_index_frontmatter,
     render_index_document,
 )
 from okf_core.manifest import scan_bundle
@@ -267,6 +268,7 @@ def _regenerate_affected_indexes(
         body = render_index_document(
             generated.body,
             okf_version=okf_version_for_index_write(bundle, directory, force=False),
+            frontmatter=preserved_root_index_frontmatter(bundle, directory),
         )
         index_path = directory / "index.md"
         # No allow_missing=True: the `is_file()` filter above already

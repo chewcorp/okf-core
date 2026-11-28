@@ -415,13 +415,13 @@ def test_unsupported_configured_okf_version_raises_config_error(
     tmp_path: Path,
 ) -> None:
     config_path = tmp_path / "okf-core.toml"
-    config_path.write_text('[defaults]\nokf_version = "0.3"\n', encoding="utf-8")
+    config_path.write_text('[defaults]\nokf_version = "0.4"\n', encoding="utf-8")
 
     with pytest.raises(ConfigError, match="newer than supported"):
         load_config(config_path=config_path)
 
 
-@pytest.mark.parametrize("version", ["0.0", "0.1", "0.2"])
+@pytest.mark.parametrize("version", ["0.0", "0.1", "0.2", "0.3"])
 def test_supported_configured_okf_version_accepted(
     tmp_path: Path, version: str
 ) -> None:
@@ -435,7 +435,7 @@ def test_supported_configured_okf_version_accepted(
 
 @pytest.mark.parametrize(
     ("version", "supported"),
-    [("0.1", True), ("0.2", True), ("0.3", False), ("1.0", False)],
+    [("0.1", True), ("0.2", True), ("0.3", True), ("0.4", False), ("1.0", False)],
 )
 def test_is_supported_okf_version_boundary(version: str, supported: bool) -> None:
     assert is_supported_okf_version(version) is supported

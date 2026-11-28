@@ -48,6 +48,7 @@ from okf_core import (
     plan_cache_migration,
     plan_document_change,
     plan_document_change_from_reader,
+    preserved_root_index_frontmatter,
     render_index_document,
     run_graph_report,
     scan_bundle,
@@ -168,6 +169,7 @@ def _index_one_directory(
     body = render_index_document(
         generated.body,
         okf_version=okf_version_for_index_write(bundle, d, force),
+        frontmatter=preserved_root_index_frontmatter(bundle, d),
     )
     index_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -362,8 +364,9 @@ def validate(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     fields `sources`, `generated`, `verified`, `status`, and `stale_after`
     are checked for malformed values (errors). Actor strings outside the
     `scheme:id` and `<producer>/<version>` conventions, unknown status
-    strings, unmatched footnotes, missing `generated.at`, and calendar-date
-    `stale_after` are warnings.
+    strings, unmatched footnotes, missing `generated.at`, and a verification
+    event missing `by` or `at` are warnings. A date-only timestamp is valid
+    (the start of that day in UTC).
     Emits findings as JSON unless quiet is True.
     """
     cfg, bundle = _load(config_path, bundle_name)

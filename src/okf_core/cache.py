@@ -14,11 +14,13 @@ from okf_core.cache_db import CacheDatabase, _write_transaction
 from okf_core.config import BundleConfig
 from okf_core.graph import BundleGraph, ConceptLink, compute_pagerank
 from okf_core.hooks import hookimpl
+from okf_core.index import bundle_declared_okf_version
 from okf_core.manifest import (
     BundleManifest,
     ConceptManifestEntry,
     _freeze_value,
 )
+from okf_core.paths import resolve_okf_path
 
 
 class SqliteCachePlugin:
@@ -374,6 +376,7 @@ class SqliteCachePlugin:
             rows = cursor.fetchall()
 
             links = []
+            okf_version = bundle_declared_okf_version(bundle)
             for target_concept_id, text, target in rows:
                 parsed = urlsplit(target)
                 # Mirror graph.py's _resolve_concept_link decoding exactly,
@@ -385,14 +388,12 @@ class SqliteCachePlugin:
                     continue
                 target_path_str = "/".join(segments)
                 try:
-                    if target_path_str.startswith("/"):
-                        target_path = (
-                            bundle.bundle_root / target_path_str.lstrip("/")
-                        ).resolve(strict=False)
-                    else:
-                        target_path = (entry.path.parent / target_path_str).resolve(
-                            strict=False
-                        )
+                    target_path = resolve_okf_path(
+                        target_path_str,
+                        containing_file=entry.path,
+                        bundle_root=bundle.bundle_root,
+                        okf_version=okf_version,
+                    )
                 except ValueError:
                     # A decoded href can contain characters invalid in a
                     # filesystem path (e.g. an embedded NUL); such a link

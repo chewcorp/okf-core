@@ -50,7 +50,7 @@ def _write_concept(path: Path, *, title: str, type_: str = "concept") -> None:
 
 def _write_future_root_index(root: Path) -> None:
     (root / "index.md").write_text(
-        "---\nokf_version: '0.3'\n---\n# Future Bundle\n",
+        "---\nokf_version: '0.4'\n---\n# Future Bundle\n",
         encoding="utf-8",
     )
 
@@ -389,7 +389,7 @@ def test_validate_json_reports_each_malformed_v02_field(tmp_path: Path) -> None:
     assert "5 errors" in result.stderr
 
 
-def test_validate_calendar_date_stale_after_is_a_warning(tmp_path: Path) -> None:
+def test_validate_accepts_date_only_stale_after(tmp_path: Path) -> None:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(
         f'[defaults]\nbundle_root = "{tmp_path}"\n', encoding="utf-8"
@@ -404,20 +404,8 @@ def test_validate_calendar_date_stale_after_is_a_warning(tmp_path: Path) -> None
 
     assert result.exit_code == 0
     data = json.loads(result.stdout)
-    assert data["findings"][str(concept)] == [
-        {
-            "severity": "warning",
-            "message": (
-                "stale_after is a calendar date; OKF v0.2 §5.5 defines an "
-                "absolute instant (an ISO 8601 datetime with a UTC offset). "
-                "A YYYY-MM-DD date is the form stamp_stale_after writes, so "
-                "it is a warning rather than an error"
-            ),
-            "field": "stale_after",
-            "line": 3,
-        }
-    ]
-    assert "1 warnings" in result.stderr
+    assert str(concept) not in data["findings"]
+    assert "0 errors, 0 warnings" in result.stderr
 
 
 def test_validate_errors_exit_1(tmp_path: Path) -> None:
@@ -1835,7 +1823,7 @@ def test_index_reports_clean_error_when_symlink_swapped_before_planning(
     assert "Wrote index.md" not in result.stderr
 
 
-@pytest.mark.parametrize("version", ["0.1", "0.2"])
+@pytest.mark.parametrize("version", ["0.1", "0.2", "0.3"])
 def test_index_writes_root_okf_version_when_configured(
     tmp_path: Path, version: str
 ) -> None:
@@ -1854,7 +1842,7 @@ def test_index_writes_root_okf_version_when_configured(
     assert "Example" in content
 
 
-@pytest.mark.parametrize("version", ["0.1", "0.2"])
+@pytest.mark.parametrize("version", ["0.1", "0.2", "0.3"])
 def test_index_preserves_existing_root_okf_version_when_config_unset(
     tmp_path: Path, version: str
 ) -> None:
@@ -1905,7 +1893,7 @@ def test_index_force_does_not_bypass_unsupported_root_version(
         f'[defaults]\nbundle_root = "{tmp_path}"\n',
         encoding="utf-8",
     )
-    original = "---\nokf_version: '0.3'\n---\n# Future\n"
+    original = "---\nokf_version: '0.4'\n---\n# Future\n"
     (tmp_path / "index.md").write_text(original, encoding="utf-8")
     _write_concept(tmp_path / "example.md", title="Example")
 
@@ -1944,7 +1932,7 @@ def test_index_leaves_newer_version_bundle_root_alone(tmp_path: Path) -> None:
         f'[defaults]\nbundle_root = "{tmp_path}"\n',
         encoding="utf-8",
     )
-    original = "---\nokf_version: '0.3'\n---\n# Future\n"
+    original = "---\nokf_version: '0.4'\n---\n# Future\n"
     (tmp_path / "index.md").write_text(original, encoding="utf-8")
     _write_concept(tmp_path / "example.md", title="Example")
 
@@ -2015,7 +2003,7 @@ def test_index_rejects_subdirectory_write_when_root_version_is_newer(
         encoding="utf-8",
     )
     (tmp_path / "index.md").write_text(
-        "---\nokf_version: '0.3'\n---\n# Future\n",
+        "---\nokf_version: '0.4'\n---\n# Future\n",
         encoding="utf-8",
     )
     subdir = tmp_path / "topics"
@@ -2914,7 +2902,7 @@ def test_index_quiet(tmp_path: Path) -> None:
 
     # Failure case: write safety problem (index.md has newer unsupported version)
     (tmp_path / "index.md").write_text(
-        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8", newline="\n"
+        "---\nokf_version: '0.4'\n---\n# Index\n", encoding="utf-8", newline="\n"
     )
     result = _runner().invoke(cli, ["index", "--config", str(config_path), "-q"])
     assert result.exit_code == 1
@@ -3062,7 +3050,7 @@ def test_cli_stable_id_write_safety_refused(tmp_path: Path) -> None:
     )
     _write_concept(tmp_path / "a.md", title="Alpha")
     (tmp_path / "index.md").write_text(
-        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8", newline="\n"
+        "---\nokf_version: '0.4'\n---\n# Index\n", encoding="utf-8", newline="\n"
     )
 
     result = _runner().invoke(
@@ -3337,7 +3325,7 @@ def test_cli_move_write_safety_refused(tmp_path: Path) -> None:
     )
     _write_concept(tmp_path / "old.md", title="Old")
     (tmp_path / "index.md").write_text(
-        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8", newline="\n"
+        "---\nokf_version: '0.4'\n---\n# Index\n", encoding="utf-8", newline="\n"
     )
 
     result = _runner().invoke(

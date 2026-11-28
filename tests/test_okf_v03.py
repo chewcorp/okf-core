@@ -1,0 +1,313 @@
+"""OKF v0.3 behavior that v0.2 and unversioned bundles must not silently pick up."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from okf_core import (
+    BundleConfig,
+    ProfileConfig,
+    build_bundle_graph,
+    concept_trust_tier,
+    parse_concept_document,
+    parse_log,
+    status_is_stable,
+    validate_bundle,
+    validate_concept_document_with_profile,
+)
+from okf_core.cli import cli
+from okf_core.config import load_config
+from okf_core.documents import ConceptDocument
+from okf_core.logs import log_conformance_findings
+from okf_core.validation import _provenance_lifecycle_findings, _validate_okf_timestamp
+
+
+def _bundle(root: Path) -> BundleConfig:
+    return BundleConfig(
+        name="docs",
+        bundle_root=root.resolve(strict=False),
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+    )
+
+
+def _concept(path: Path, body: str = "Body\n", *, frontmatter: str = "") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    extra = f"{frontmatter}\n" if frontmatter else ""
+    path.write_text(
+        f"---\ntype: concept\ntitle: {path.stem}\n{extra}---\n{body}",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _declare(root: Path, version: str | None) -> None:
+    if version is None:
+        return
+    (root / "index.md").write_text(
+        f"---\nokf_version: '{version}'\n---\n# Index\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+@pytest.mark.parametrize("version", ["0.3", "0.2", None])
+def test_bare_link_resolves_from_the_file_or_falls_back(
+    tmp_path: Path, version: str | None
+) -> None:
+    root = tmp_path / "docs"
+    _concept(root / "topics" / "note.md", body="See [other](other.md).\n")
+    _concept(root / "other.md")
+    _declare(root, version)
+
+    graph = build_bundle_graph(_bundle(root))
+    resolved = [link.target_concept_id for link in graph.links]
+
+    if version == "0.3":
+        assert resolved == []
+        assert (
+            graph.broken_links[0].target_path
+            == (root / "topics" / "other.md").resolve()
+        )
+    else:
+        assert resolved == ["other"]
+        assert graph.links[0].target_path == (root / "other.md").resolve()
+
+
+@pytest.mark.parametrize("version", ["0.3", "0.2", None])
+def test_existing_file_relative_target_wins_over_bundle_root(
+    tmp_path: Path, version: str | None
+) -> None:
+    root = tmp_path / "docs"
+    _concept(root / "topics" / "note.md", body="See [other](other.md).\n")
+    _concept(root / "topics" / "other.md")
+    _concept(root / "other.md")
+    _declare(root, version)
+
+    graph = build_bundle_graph(_bundle(root))
+
+    assert [link.target_concept_id for link in graph.links] == ["topics/other"]
+
+
+def test_leading_slash_resolves_from_the_bundle_root_on_v03(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _concept(root / "topics" / "note.md", body="See [other](/other.md).\n")
+    _concept(root / "other.md")
+    _declare(root, "0.3")
+
+    graph = build_bundle_graph(_bundle(root))
+
+    assert [link.target_concept_id for link in graph.links] == ["other"]
+
+
+@pytest.mark.parametrize("version", ["0.3", "0.2", None])
+def test_superseded_by_uses_the_same_path_rule(
+    tmp_path: Path, version: str | None
+) -> None:
+    root = tmp_path / "docs"
+    _concept(
+        root / "topics" / "old.md",
+        frontmatter="status: deprecated\nsuperseded_by: replacement.md",
+    )
+    _concept(root / "replacement.md")
+    _declare(root, version)
+
+    graph = build_bundle_graph(_bundle(root))
+    resolved = [link.target_concept_id for link in graph.links]
+
+    if version == "0.3":
+        assert resolved == []
+    else:
+        assert resolved == ["replacement"]
+
+
+def test_verification_before_generated_at_does_not_count() -> None:
+    frontmatter = {
+        "generated": {"by": "agent:writer", "at": "2026-06-20T12:00:00Z"},
+        "verified": [
+            {"by": "human:ada", "at": "2026-06-20T11:59:59Z"},
+            {"by": "process:nightly", "at": "2026-06-20T12:00:00Z"},
+        ],
+    }
+
+    assert concept_trust_tier(frontmatter) == "machine-confirmed"
+
+
+def test_verification_on_or_after_generated_at_can_be_human_reviewed() -> None:
+    frontmatter = {
+        "generated": {"by": "agent:writer", "at": "2026-06-20"},
+        "verified": [{"by": "human:ada", "at": "2026-06-20T00:00:00Z"}],
+    }
+
+    assert concept_trust_tier(frontmatter) == "human-reviewed"
+
+
+def test_date_only_timestamp_is_start_of_day_utc() -> None:
+    instant = _validate_okf_timestamp(
+        Path("note.md"), "2026-06-30", field_name="generated.at"
+    )
+
+    assert instant == datetime(2026, 6, 30, tzinfo=timezone.utc)
+
+
+def test_incomplete_verification_is_a_warning_and_does_not_count() -> None:
+    content = "---\ntype: concept\nverified:\n  - { by: human:ada }\n---\nBody\n"
+    findings = _provenance_lifecycle_findings(Path("note.md"), content)
+
+    assert [(finding.severity, finding.field) for finding in findings] == [
+        ("warning", "verified")
+    ]
+    assert "both" in findings[0].message
+    assert (
+        concept_trust_tier(parse_concept_document(content).frontmatter) == "unverified"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "stable"),
+    [
+        (None, True),
+        ("", True),
+        ("stable", True),
+        ("draft", False),
+        ("deprecated", False),
+        ("wip", False),
+    ],
+)
+def test_unknown_status_is_not_stable(status: str | None, stable: bool) -> None:
+    assert status_is_stable(status) is stable
+
+
+def test_log_md_frontmatter_is_a_conformance_error() -> None:
+    content = (
+        "---\ntitle: notes\n---\n"
+        "# Directory Update Log\n\n"
+        "## 2026-05-22\n"
+        "* **Update**: Added a note.\n"
+    )
+    parsed = parse_log(content)
+
+    assert parsed.sections[0].date == "2026-05-22"
+    findings = log_conformance_findings(parsed)
+    assert findings[0].severity == "error"
+    assert findings[0].message == "log.md has no frontmatter"
+
+
+def test_yaml_12_core_schema_rejects_yaml_11_bools_and_octal() -> None:
+    document = parse_concept_document(
+        "---\n"
+        "type: concept\n"
+        "flag: yes\n"
+        "enabled: true\n"
+        "decimal: 010\n"
+        "octal: 0o10\n"
+        "clock: 1:23:45\n"
+        "when: 2026-06-30\n"
+        "---\n"
+        "Body\n"
+    )
+
+    assert document.frontmatter["flag"] == "yes"
+    assert document.frontmatter["enabled"] is True
+    assert document.frontmatter["decimal"] == 10
+    assert document.frontmatter["octal"] == 8
+    assert document.frontmatter["clock"] == "1:23:45"
+    assert str(document.frontmatter["when"]) == "2026-06-30"
+
+
+def test_extension_keys_and_superseded_by_are_not_unknown_fields() -> None:
+    document = ConceptDocument(
+        frontmatter={
+            "type": "concept",
+            "title": "Old",
+            "status": "deprecated",
+            "superseded_by": "/metrics/new.md",
+            "x-acme-owner": "ada",
+        }
+    )
+    profile = ProfileConfig(required_frontmatter=(), optional_frontmatter=("title",))
+
+    assert validate_concept_document_with_profile(document, profile) == ()
+
+
+def test_v03_bundle_validates_and_writes(tmp_path: Path) -> None:
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f'[defaults]\nbundle_root = "{tmp_path}"\n', encoding="utf-8"
+    )
+    (tmp_path / "index.md").write_text(
+        "---\n"
+        "okf_version: '0.3'\n"
+        "title: Acme retail\n"
+        "description: Sales and margin.\n"
+        "license: CC-BY-4.0\n"
+        "x-acme-owner: ada\n"
+        "---\n"
+        "# Old heading\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (tmp_path / "old.md").write_text(
+        "---\n"
+        "type: concept\n"
+        "status: deprecated\n"
+        "superseded_by: /new.md\n"
+        "x-acme-owner: ada\n"
+        "generated: { by: agent:cursor, at: 2026-06-20 }\n"
+        "verified:\n"
+        "  - { by: human:ada, at: 2026-06-21 }\n"
+        "---\n"
+        "Body\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (tmp_path / "new.md").write_text(
+        "---\ntype: concept\ntitle: New\n---\nBody\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    runner = CliRunner()
+
+    validated = runner.invoke(cli, ["validate", "--config", str(config_path)])
+    assert validated.exit_code == 0, validated.stdout
+    assert "0 errors" in validated.stderr
+
+    indexed = runner.invoke(cli, ["index", "--config", str(config_path)])
+    assert indexed.exit_code == 0, indexed.stdout
+    regenerated = parse_concept_document(
+        (tmp_path / "index.md").read_text(encoding="utf-8")
+    )
+    assert regenerated.frontmatter["okf_version"] == "0.3"
+    assert regenerated.frontmatter["title"] == "Acme retail"
+    assert regenerated.frontmatter["description"] == "Sales and margin."
+    assert regenerated.frontmatter["license"] == "CC-BY-4.0"
+    assert regenerated.frontmatter["x-acme-owner"] == "ada"
+
+    stamped = runner.invoke(
+        cli,
+        [
+            "stamp-status",
+            "new.md",
+            "--status",
+            "stable",
+            "--config",
+            str(config_path),
+        ],
+    )
+    assert stamped.exit_code == 0, stamped.stderr
+    assert json.loads(stamped.stdout)["changed"] is True
+
+    config = load_config(config_path=config_path)
+    findings = validate_bundle(config.bundles["default"], config)
+    assert all(
+        finding.severity != "error"
+        for path_findings in findings.values()
+        for finding in path_findings
+    )
