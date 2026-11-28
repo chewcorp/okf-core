@@ -961,9 +961,7 @@ def stamp_generated(
 def _validate_status_value(path: Path, status: Any) -> str:
     """Validate ``status`` as one OKF v0.2 §5.4 lifecycle value.
 
-    ``draft``, ``stable``, and ``deprecated`` are the only accepted values.
-    Shared by ``plan_stamp_status`` and read-side bundle validation so the
-    two paths cannot drift.
+    The stamp writer only accepts ``draft``, ``stable``, and ``deprecated``.
     """
     if isinstance(status, str) and status in _VALID_STATUS_VALUES:
         return status

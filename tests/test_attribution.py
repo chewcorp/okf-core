@@ -481,9 +481,9 @@ def test_clean_document_with_parenthetical_adjacent_reference_reports_nothing() 
     assert check_attribution_consistency(frontmatter, body) == ()
 
 
-def test_dangling_parenthetical_adjacent_reference_is_an_error_with_location() -> None:
+def test_dangling_parenthetical_adjacent_reference_is_a_warning_with_location() -> None:
     """A dangling footnote reference immediately followed by a parenthetical
-    must still be reported as an error, not silently dropped as a false
+    must still be reported as a warning, not silently dropped as a false
     negative, per the inline ``link``-rule-consumption bug covered above."""
     frontmatter: dict[str, Any] = {}
     body = "A claim citing an appendix.[^missing-label](appendix-a)\n"
@@ -492,7 +492,7 @@ def test_dangling_parenthetical_adjacent_reference_is_an_error_with_location() -
 
     assert findings == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing-label' has no matching sources[].id",
             field="missing-label",
             line=1,
@@ -525,7 +525,7 @@ def test_source_id_only_cited_via_image_style_label_is_unreferenced_warning() ->
 
 def test_image_style_caret_label_with_no_matching_source_reports_nothing() -> None:
     """An image-style caret label with no matching ``sources[].id`` is *not*
-    reported as a dangling-footnote error -- images are out of scope
+    reported as a dangling-footnote warning -- images are out of scope
     entirely (module docstring, "Images are out of scope"), so
     ``![^missing-chart](url)`` is never recognized as footnote syntax at
     all, the same as any other prose. This replaces the pre-scoping
@@ -566,7 +566,9 @@ def test_clean_document_with_label_after_html_comment_backtick_reports_nothing()
     assert check_attribution_consistency(frontmatter, body) == ()
 
 
-def test_dangling_label_after_html_comment_backtick_is_an_error_with_location() -> None:
+def test_dangling_label_after_html_comment_backtick_is_a_warning_with_location() -> (
+    None
+):
     """A dangling footnote label preceded by an HTML comment with a stray
     backtick must still be reported, not silently swallowed by a wrongly
     widened code-span exclusion range."""
@@ -577,7 +579,7 @@ def test_dangling_label_after_html_comment_backtick_is_an_error_with_location() 
 
     assert findings == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing' has no matching sources[].id",
             field="missing",
             line=1,
@@ -654,11 +656,11 @@ def test_non_slug_shaped_code_span_label_construct_reports_nothing_with_no_sourc
     assert check_attribution_consistency(frontmatter, body) == ()
 
 
-def test_dangling_footnote_with_url_shaped_definition_is_an_error_with_location() -> (
+def test_dangling_footnote_with_url_shaped_definition_is_a_warning_with_location() -> (
     None
 ):
     """A dangling footnote whose definition is a bare URL must still be
-    reported as an error, not silently dropped, per the same
+    reported as a warning, not silently dropped, per the same
     reference-rule-consumption bug covered above."""
     frontmatter: dict[str, Any] = {}
     body = "A claim.[^missing]\n\n[^missing]: https://example.com/schema\n"
@@ -667,13 +669,13 @@ def test_dangling_footnote_with_url_shaped_definition_is_an_error_with_location(
 
     assert findings == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing' has no matching sources[].id",
             field="missing",
             line=1,
         ),
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing' has no matching sources[].id",
             field="missing",
             line=3,
@@ -681,7 +683,7 @@ def test_dangling_footnote_with_url_shaped_definition_is_an_error_with_location(
     )
 
 
-def test_dangling_footnote_reference_is_an_error_with_location() -> None:
+def test_dangling_footnote_reference_is_a_warning_with_location() -> None:
     frontmatter: dict[str, Any] = {}
     body = "A claim.[^missing]\n"
 
@@ -689,7 +691,7 @@ def test_dangling_footnote_reference_is_an_error_with_location() -> None:
 
     assert findings == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing' has no matching sources[].id",
             field="missing",
             line=1,
@@ -697,7 +699,7 @@ def test_dangling_footnote_reference_is_an_error_with_location() -> None:
     )
 
 
-def test_dangling_footnote_definition_is_an_error_with_location() -> None:
+def test_dangling_footnote_definition_is_a_warning_with_location() -> None:
     frontmatter: dict[str, Any] = {}
     body = "[^missing]: Some definition text.\n"
 
@@ -705,7 +707,7 @@ def test_dangling_footnote_definition_is_an_error_with_location() -> None:
 
     assert findings == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing' has no matching sources[].id",
             field="missing",
             line=1,
@@ -731,7 +733,7 @@ def test_unreferenced_source_is_a_warning_without_a_line() -> None:
     )
 
 
-def test_mixed_document_reports_both_dangling_error_and_unreferenced_warning() -> None:
+def test_mixed_document_reports_both_dangling_and_unreferenced_warnings() -> None:
     frontmatter = {
         "sources": [
             {"id": "used-source", "resource": "https://example.com/a"},
@@ -744,7 +746,7 @@ def test_mixed_document_reports_both_dangling_error_and_unreferenced_warning() -
 
     assert findings == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'dangling-label' has no matching sources[].id",
             field="dangling-label",
             line=1,
@@ -765,7 +767,7 @@ def test_repeated_dangling_label_reports_one_finding_per_occurrence() -> None:
     findings = check_attribution_consistency(frontmatter, body)
 
     assert len(findings) == 2
-    assert all(f.severity == "error" and f.field == "missing" for f in findings)
+    assert all(f.severity == "warning" and f.field == "missing" for f in findings)
 
 
 @pytest.mark.parametrize(

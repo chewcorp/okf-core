@@ -213,7 +213,7 @@ bundle_root = "docs"
         "---\ntype: concept\nsources:\n  - id: src-a\n    resource: https://example.com\n"
         "---\nA claim.[^src-a]\n",
     )
-    # dangling.md: footnote label with no matching sources[].id -- error.
+    # dangling.md: footnote label with no matching sources[].id -- warning.
     _write_concept(
         docs_root / "dangling.md",
         "---\ntype: concept\n---\nA claim.[^missing]\n",
@@ -233,7 +233,7 @@ bundle_root = "docs"
 
     assert findings[docs_root / "dangling.md"] == (
         ValidationFinding(
-            severity="error",
+            severity="warning",
             message="Footnote label 'missing' has no matching sources[].id",
             field="missing",
             line=1,
@@ -254,7 +254,7 @@ _CONFORMANT_V02 = """\
 ---
 type: concept
 status: stable
-generated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-20T22:53:05Z }
+generated: { by: agent:reference_agent/gemini-2.5-pro, at: 2026-06-20T22:53:05Z }
 verified:
   - { by: human:ahormati, at: 2026-06-25T09:00:00Z }
 stale_after: 2026-09-23T00:00:00Z
@@ -346,9 +346,9 @@ def test_validate_bundle_tolerates_spec_permissive_v02_shapes(
             3,
         ),
         (
-            "---\ntype: concept\ngenerated: { by: alice, at: 2026-06-20T22:53:05Z }\n---\nBody\n",
+            "---\ntype: concept\ngenerated: { by: 1, at: 2026-06-20T22:53:05Z }\n---\nBody\n",
             "generated.by",
-            "actor string",
+            "must be a string",
             3,
         ),
         (
@@ -364,21 +364,27 @@ def test_validate_bundle_tolerates_spec_permissive_v02_shapes(
             3,
         ),
         (
-            "---\ntype: concept\nverified:\n  - { by: nope, at: 2026-06-25T09:00:00Z }\n---\nBody\n",
+            "---\ntype: concept\nverified: [nope]\n---\nBody\n",
             "verified",
-            "actor string",
+            "entry must be a mapping",
             3,
         ),
         (
-            "---\ntype: concept\nstatus: approved\n---\nBody\n",
-            "status",
-            "draft",
+            "---\ntype: concept\nverified:\n  - { by: null, at: 2026-06-25T09:00:00Z }\n---\nBody\n",
+            "verified",
+            "must be a string",
+            3,
+        ),
+        (
+            "---\ntype: concept\nverified: { by: agent:cursor, at: 2026-06-25T09:00:00 }\n---\nBody\n",
+            "verified",
+            "UTC offset",
             3,
         ),
         (
             "---\ntype: concept\nstatus: 1\n---\nBody\n",
             "status",
-            "deprecated",
+            "must be a string",
             3,
         ),
         (
@@ -413,6 +419,46 @@ def test_validate_bundle_reports_malformed_v02_frontmatter(
         ),
     )
     assert message_part in findings[concept][0].message
+
+
+@pytest.mark.parametrize(
+    ("frontmatter", "warning_field"),
+    [
+        ("generated: { by: alice, at: 2026-06-20T22:53:05Z }", "generated.by"),
+        (
+            "generated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-20T22:53:05Z }",
+            None,
+        ),
+        (
+            "generated: { by: claude-code/1.0, at: 2026-06-20T22:53:05Z }",
+            None,
+        ),
+        (
+            "verified:\n  - { by: claude-code/1.0, at: 2026-06-25T09:00:00Z }",
+            None,
+        ),
+        (
+            "generated: { by: grok-ops, at: 2026-06-20T22:53:05Z }",
+            "generated.by",
+        ),
+        (
+            "verified:\n  - { by: grok-ops, at: 2026-06-25T09:00:00Z }",
+            "verified.by",
+        ),
+        ("generated: { by: '', at: 2026-06-20T22:53:05Z }", "generated.by"),
+        ("verified: { by: nope, at: 2026-06-25T09:00:00Z }", "verified.by"),
+    ],
+)
+def test_validate_actor_strings_warn_only_outside_conventions(
+    frontmatter: str, warning_field: str | None
+) -> None:
+    findings = _provenance_lifecycle_findings(
+        Path("actor.md"), f"---\ntype: concept\n{frontmatter}\n---\nBody\n"
+    )
+
+    assert [(f.severity, f.field, f.line) for f in findings] == (
+        [] if warning_field is None else [("warning", warning_field, 3)]
+    )
 
 
 def test_validate_bundle_reports_each_malformed_source_entry(tmp_path: Path) -> None:

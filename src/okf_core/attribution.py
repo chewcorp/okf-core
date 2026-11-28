@@ -353,11 +353,9 @@ def check_attribution_consistency(
     """Join footnote labels in *body* against ``sources[].id`` in *frontmatter*.
 
     A footnote label (reference or definition) with no matching
-    ``sources[].id`` is an ``"error"`` finding. A declared ``sources[].id``
-    that no footnote (reference or definition) ever cites is a ``"warning"``
-    finding -- an unreferenced source is legal, so this is advisory rather
-    than an error. A document with neither footnotes nor sources reports
-    nothing.
+    ``sources[].id`` and a declared ``sources[].id`` that no footnote cites
+    are both ``"warning"`` findings. A document with neither footnotes nor
+    sources reports nothing.
     """
     occurrences = extract_footnote_occurrences(body)
     source_ids = _declared_source_ids(frontmatter)
@@ -376,7 +374,7 @@ def check_attribution_consistency(
         if occurrence.label not in source_id_set:
             findings.append(
                 ValidationFinding(
-                    severity="error",
+                    severity="warning",
                     message=(
                         f"Footnote label '{occurrence.label}' has no matching "
                         "sources[].id"
