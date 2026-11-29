@@ -45,7 +45,7 @@ To interact with or integrate a bundle, start with these essential commands:
   ```sh
   okf list-concepts
   ```
-- **Validate**: Check the bundle for spec conformance, profile rules, index drift, and log format. Off-convention actor strings, unknown status strings, and unmatched footnotes are warnings, not errors. See the README for the full checks.
+- **Validate**: Check the bundle for spec conformance, profile rules, index drift, and log format. Off-convention actor strings, unknown status strings, and unmatched footnotes are warnings, not errors. A date-only timestamp is valid (the start of that UTC day). See the README for the full checks.
   ```sh
   okf validate
   ```

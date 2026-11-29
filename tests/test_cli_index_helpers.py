@@ -212,7 +212,7 @@ def test_index_one_directory_reports_zero_entries_on_write_conflict(
         raise DocumentChangeConflictError(index_path, "deadbeef", "cafef00d")
 
     monkeypatch.setattr(
-        cli_module, "plan_document_change", raising_plan_document_change
+        cli_module, "plan_document_change_from_reader", raising_plan_document_change
     )
 
     result = _index_one_directory(

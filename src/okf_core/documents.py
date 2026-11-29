@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Hashable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -11,7 +12,27 @@ if TYPE_CHECKING:
 
 import yaml
 from yaml.constructor import ConstructorError
-from yaml.nodes import MappingNode
+from yaml.nodes import MappingNode, ScalarNode
+
+# YAML 1.2 core schema (OKF v0.3 §4). PyYAML's SafeLoader is YAML 1.1:
+# yes/no/on/off are booleans, leading-zero integers are octal, and
+# sexagesimal values are numbers. Core schema keeps only true/false, decimal
+# integers (leading zeros included), 0o/0x integers, and the core float forms.
+# Native timestamps stay: OKF §5 requires consumers to accept them.
+_YAML12_BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
+_YAML12_INT = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")
+_YAML12_FLOAT = re.compile(
+    r"^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?"
+    r"|[-+]?\.(?:inf|Inf|INF)"
+    r"|\.(?:nan|NaN|NAN))$"
+)
+_YAML11_SCHEMA_TAGS = frozenset(
+    {
+        "tag:yaml.org,2002:bool",
+        "tag:yaml.org,2002:int",
+        "tag:yaml.org,2002:float",
+    }
+)
 
 
 class DocumentParseError(Exception):
@@ -42,6 +63,91 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
                 if isinstance(key, Hashable):
                     seen.add(key)
         return super().construct_mapping(node, deep=deep)
+
+
+def _construct_yaml12_int(loader: yaml.SafeLoader, node: ScalarNode) -> int:
+    """Parse a YAML 1.2 core integer.
+
+    PyYAML's own int constructor treats a leading zero as octal. Core schema
+    decimal integers keep that zero (``010`` is ten) and use ``0o`` for octal.
+    A value the tag cannot parse becomes a constructor error, which the
+    document parser reports, instead of an uncaught ``ValueError``.
+    """
+
+    value = str(loader.construct_scalar(node))
+    sign = -1 if value[:1] == "-" else 1
+    if value[:1] in "+-":
+        value = value[1:]
+    try:
+        if value[:2].lower() in {"0o", "0x"}:
+            return sign * int(value, 0)
+        return sign * int(value, 10)
+    except ValueError as exc:
+        raise ConstructorError(
+            None,
+            None,
+            f"invalid YAML 1.2 integer: {value!r}",
+            node.start_mark,
+        ) from exc
+
+
+def _yaml12_plain_scalar_is_not_a_string(value: str) -> bool:
+    """Return whether a plain scalar would not load back as a string.
+
+    The reader uses YAML 1.2 core plus native timestamps. A dumped string
+    must be quoted when that reader would otherwise turn it into a number,
+    boolean, null, or timestamp.
+    """
+
+    if value in {"~", "null", "Null", "NULL"}:
+        return True
+    if (
+        _YAML12_BOOL.fullmatch(value)
+        or _YAML12_INT.fullmatch(value)
+        or _YAML12_FLOAT.fullmatch(value)
+    ):
+        return True
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[Tt ].*)?", value))
+
+
+def _represent_yaml12_str(dumper: yaml.SafeDumper, data: str) -> yaml.Node:
+    node = yaml.representer.SafeRepresenter.represent_str(dumper, data)
+    if node.style is None and _yaml12_plain_scalar_is_not_a_string(data):
+        node.style = "'"
+    return node
+
+
+class _Yaml12SafeDumper(yaml.SafeDumper):
+    """Safe dumper that quotes strings the v0.3 reader would not keep as strings."""
+
+
+_Yaml12SafeDumper.add_representer(str, _represent_yaml12_str)
+
+
+def _install_yaml12_core(loader_cls: type[yaml.SafeLoader]) -> None:
+    copied: dict[str | None, list[tuple[str, re.Pattern[str]]]] = {}
+    for key, entries in loader_cls.yaml_implicit_resolvers.items():
+        kept = [
+            (tag, regexp) for tag, regexp in entries if tag not in _YAML11_SCHEMA_TAGS
+        ]
+        if kept:
+            copied[key] = kept
+    loader_cls.yaml_implicit_resolvers = copied
+    loader_cls.add_implicit_resolver(
+        "tag:yaml.org,2002:bool", _YAML12_BOOL, list("tTfF")
+    )
+    loader_cls.add_implicit_resolver(
+        "tag:yaml.org,2002:int", _YAML12_INT, list("-+0123456789")
+    )
+    loader_cls.add_implicit_resolver(
+        "tag:yaml.org,2002:float",
+        _YAML12_FLOAT,
+        list("-+0123456789."),
+    )
+    loader_cls.add_constructor("tag:yaml.org,2002:int", _construct_yaml12_int)
+
+
+_install_yaml12_core(_UniqueKeySafeLoader)
 
 
 @dataclass(frozen=True)
@@ -110,8 +216,9 @@ def serialize_concept_document(document: ConceptDocument) -> str:
     if not document.frontmatter:
         return document.body
 
-    yaml_source = yaml.safe_dump(
+    yaml_source = yaml.dump(
         document.frontmatter,
+        Dumper=_Yaml12SafeDumper,
         allow_unicode=True,
         default_flow_style=False,
         sort_keys=False,
@@ -288,6 +395,13 @@ def _validate_no_undocumented_fields(
         "resource",
         "tags",
         "timestamp",
+        "status",
+        "generated",
+        "verified",
+        "stale_after",
+        "sources",
+        "usage_window",
+        "superseded_by",
     }
     defined_fields = standard_fields.union(profile.required_frontmatter).union(
         profile.optional_frontmatter
@@ -299,6 +413,8 @@ def _validate_no_undocumented_fields(
         )
     findings: list[ValidationFinding] = []
     for field_name in document.frontmatter:
+        if field_name.startswith("x-"):
+            continue
         if field_name not in defined_fields:
             findings.append(
                 ValidationFinding(

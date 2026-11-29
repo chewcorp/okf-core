@@ -16,8 +16,7 @@ from okf_core.graph import (
 from okf_core.index import (
     entries_for_directory,
     generate_index,
-    okf_version_for_index_write,
-    render_index_document,
+    render_root_index_preserving_frontmatter,
 )
 from okf_core.manifest import scan_bundle
 from okf_core.patching import (
@@ -28,7 +27,7 @@ from okf_core.patching import (
     apply_document_change,
     apply_file_move,
     link_target_for_new_location,
-    plan_document_change,
+    plan_document_change_from_reader,
     plan_file_move,
     plan_markdown_link_rewrite,
 )
@@ -264,17 +263,28 @@ def _regenerate_affected_indexes(
             subdirs,
             directory_metadata_file=bundle.directory_metadata_file,
         )
-        body = render_index_document(
-            generated.body,
-            okf_version=okf_version_for_index_write(bundle, directory, force=False),
-        )
         index_path = directory / "index.md"
+
+        def _proposed_index(
+            _resolved_path: Path,
+            original_content: str,
+            index_body: str = generated.body,
+            target_dir: Path = directory,
+        ) -> str:
+            return render_root_index_preserving_frontmatter(
+                index_body,
+                bundle,
+                target_dir,
+                original_content,
+                force=False,
+            )
+
         # No allow_missing=True: the `is_file()` filter above already
         # requires an existing index.md, and a target that vanished between
         # that check and here must surface as a conflict, not silently
         # create one -- a move should never opt a directory into index
-        # generation it never had.
-        plan = plan_document_change(bundle, index_path, body)
+        # generation it never had. The proposal is built from that same read.
+        plan = plan_document_change_from_reader(bundle, index_path, _proposed_index)
         apply_document_change(bundle, plan)
         regenerated.append(index_path)
 

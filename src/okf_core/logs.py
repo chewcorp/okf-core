@@ -29,6 +29,9 @@ from okf_core.paths import concept_id_to_path, path_to_concept_id
 
 _DATE_FORM = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MALFORMED_DATE_HEADING_PREFIX = "skipped malformed date heading"
+_LOG_HAS_FRONTMATTER = "log.md has no frontmatter"
+_LOG_KEY_LINE = re.compile(r"^[A-Za-z_][\w-]*\s*:")
+_SETEXT_H1_UNDERLINE = re.compile(r"=+")
 
 
 @dataclass(frozen=True)
@@ -212,11 +215,51 @@ def parse_log(content: str) -> ParsedLog:
         _dispatch_block(block, tokens, state)
     _close_open_section(state)
 
+    problems = list(state.problems)
+    frontmatter_problem = _log_frontmatter_problem(content)
+    if frontmatter_problem is not None:
+        problems.insert(0, frontmatter_problem)
+
     return ParsedLog(
         title=state.title,
         sections=tuple(state.sections),
-        problems=tuple(state.problems),
+        problems=tuple(problems),
     )
+
+
+def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
+    """OKF v0.3 §9: ``log.md`` has no frontmatter.
+
+    A frontmatter block is an opening ``---`` line and a later closing
+    ``---`` line. A single leading ``---`` is a Markdown thematic break.
+    """
+
+    lines = content.splitlines()
+    if not lines or lines[0] != "---":
+        return None
+    if "---" in lines[1:]:
+        return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
+    # Key lines before the first heading, and no closer, are unterminated
+    # frontmatter. A thematic break is ``---`` then a heading.
+    for index, line in enumerate(lines[1:], start=1):
+        if not line.strip():
+            continue
+        if line.startswith("#") or _next_nonempty_is_setext_h1(lines, index):
+            return None
+        if _LOG_KEY_LINE.match(line):
+            return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
+        return None
+    return None
+
+
+def _next_nonempty_is_setext_h1(lines: Sequence[str], index: int) -> bool:
+    """A ``===`` underline is a heading, not a YAML key's following line."""
+
+    for line in lines[index + 1 :]:
+        if not line.strip():
+            continue
+        return _SETEXT_H1_UNDERLINE.fullmatch(line.strip()) is not None
+    return False
 
 
 def _partition_top_level_blocks(tokens: Sequence[Any]) -> list[TopLevelBlock]:
@@ -457,7 +500,7 @@ def log_conformance_findings(parsed: ParsedLog) -> tuple[ValidationFinding, ...]
     """
     findings: list[ValidationFinding] = []
     for problem in parsed.problems:
-        heading_finding = _heading_format_finding(problem)
+        heading_finding = _log_problem_finding(problem)
         if heading_finding is not None:
             findings.append(heading_finding)
     previous: LogDateSection | None = None
@@ -468,6 +511,17 @@ def log_conformance_findings(parsed: ParsedLog) -> tuple[ValidationFinding, ...]
                 findings.append(order_finding)
         previous = current
     return tuple(findings)
+
+
+def _log_problem_finding(problem: LogParseProblem) -> ValidationFinding | None:
+    if problem.message == _LOG_HAS_FRONTMATTER:
+        return ValidationFinding(
+            severity="error",
+            message=problem.message,
+            field="frontmatter",
+            line=problem.line,
+        )
+    return _heading_format_finding(problem)
 
 
 def _heading_format_finding(problem: LogParseProblem) -> ValidationFinding | None:

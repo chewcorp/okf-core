@@ -803,6 +803,205 @@ def test_cache_concurrency(tmp_path: Path) -> None:
     assert not errors, f"Concurrency test failed with errors: {errors}"
 
 
+def test_cached_links_follow_a_later_okf_version_change(tmp_path: Path) -> None:
+    """A warm cache must not keep a concept id resolved under an older version.
+
+    The stored href is replayed with the bundle's current declared version.
+    After an unversioned bundle becomes 0.3, a bare path that only existed
+    via the bundle-root fallback is no longer that concept.
+    """
+
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [other](other.md).\n",
+    )
+    _write_concept(root / "other.md", "type: concept\ntitle: Other\n")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    manifest = scan_bundle(bundle)
+    warmed = build_bundle_graph(bundle, manifest=manifest)
+    assert [link.target_concept_id for link in warmed.links] == ["other"]
+
+    (root / "index.md").write_text(
+        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8"
+    )
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert [link.target_concept_id for link in again.links] == []
+    assert again.broken_links[0].target_path == (root / "topics" / "other.md").resolve()
+
+
+def test_cached_links_keep_hrefs_that_fell_through_to_a_reserved_file(
+    tmp_path: Path,
+) -> None:
+    """An href dropped as reserved under 0.2 must still replay after 0.3.
+
+    The bundle-root fallback can follow a symlink onto ``log.md``. That
+    resolution is not an edge, but the href has to stay in the cache: under
+    0.3 the same reference is a missing file next to the concept, and a cold
+    graph reports it.
+    """
+
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [alias](alias.md).\n",
+    )
+    (root / "log.md").write_text("# Log\n\n## 2026-06-20\n\n- note\n", encoding="utf-8")
+    (root / "alias.md").symlink_to(root / "log.md")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    warmed = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    assert warmed.links == ()
+    assert warmed.broken_links == ()
+
+    (root / "index.md").write_text(
+        "---\nokf_version: '0.3'\n---\n# Index\n", encoding="utf-8"
+    )
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    cold = build_bundle_graph(
+        BundleConfig(
+            name="docs",
+            bundle_root=root,
+            include=("**/*.md",),
+            exclude=(),
+            reserved_filenames=("index.md", "log.md"),
+            concept_path_strategy="relative-path",
+            okf_cache_dir=tmp_path / "cache-cold",
+        ),
+        manifest=scan_bundle(bundle),
+    )
+
+    assert [link.target for link in again.broken_links] == ["alias.md"]
+    assert [link.target for link in cold.broken_links] == ["alias.md"]
+    assert again.broken_links[0].target_path == cold.broken_links[0].target_path
+
+
+def test_cached_replay_skips_a_target_that_is_still_reserved(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [alias](alias.md).\n",
+    )
+    (root / "log.md").write_text("# Log\n\n## 2026-06-20\n\n- note\n", encoding="utf-8")
+    (root / "alias.md").symlink_to(root / "log.md")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert again.links == ()
+    assert again.broken_links == ()
+
+
+def test_reserved_link_reaches_the_hook_on_a_warm_build(tmp_path: Path) -> None:
+    from collections.abc import Sequence
+    from unittest.mock import patch
+
+    from okf_core.graph import ConceptLink
+    from okf_core.hooks import hookimpl
+    from okf_core.manifest import ConceptManifestEntry
+
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "topics" / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [alias](alias.md).\n",
+    )
+    (root / "log.md").write_text("# Log\n\n## 2026-06-20\n\n- note\n", encoding="utf-8")
+    (root / "alias.md").symlink_to(root / "log.md")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+    seen: list[tuple[str, ...]] = []
+
+    class Tracker:
+        @hookimpl
+        def okf_exit_resolve_links(
+            self,
+            entry: ConceptManifestEntry,
+            links: Sequence[ConceptLink] | None,
+            problem: object,
+            bundle: BundleConfig,
+        ) -> None:
+            del problem, bundle
+            if entry.concept_id == "topics/note":
+                seen.append(tuple(link.target for link in links or ()))
+
+    from okf_core import hooks
+
+    original = hooks.get_hook_manager
+
+    def with_tracker(candidate: BundleConfig):
+        manager = original(candidate)
+        manager.register(Tracker())
+        return manager
+
+    with patch("okf_core.hooks.get_hook_manager", with_tracker):
+        build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+        build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert seen == [("alias.md",), ("alias.md",)]
+
+
+def test_cached_replay_keeps_a_link_outside_the_bundle(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "note.md",
+        "type: concept\ntitle: Note\n",
+        body="See [out](../outside.md).\n",
+    )
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "cache",
+    )
+
+    build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+    again = build_bundle_graph(bundle, manifest=scan_bundle(bundle))
+
+    assert [link.target for link in again.broken_links] == ["../outside.md"]
+    assert again.broken_links[0].target_concept_id is None
+
+
 def test_warm_access_does_not_require_write_lock(tmp_path: Path) -> None:
     """A warm scan + graph build must not need the SQLite write lock.
 

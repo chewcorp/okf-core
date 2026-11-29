@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,9 +36,8 @@ from okf_core.manifest import (
 from okf_core.patching import (
     _ACTOR_PATTERN,
     _VALID_STATUS_VALUES,
-    _validate_date_value,
-    _validate_datetime_value,
     _validate_existing_sources,
+    _validate_okf_timestamp,
     _validate_source_entry,
 )
 
@@ -57,11 +57,12 @@ def validate_bundle(
     and date-grouped sections MUST be newest first. Findings are keyed at
     the ``log.md`` path.
 
-    Concept checks also include OKF v0.2 provenance, trust, and lifecycle
+    Concept checks also include OKF provenance, trust, and lifecycle
     shape (``sources``, ``generated``, ``verified``, ``status``,
     ``stale_after``). Malformed fields are errors; off-convention actor
-    strings, unknown status strings, and unmatched footnotes are advisory.
-    See ``_provenance_lifecycle_findings`` for the other shape advisories.
+    strings, unknown status strings, unmatched footnotes, and a verification
+    missing ``by`` or ``at`` are advisory. A date-only timestamp is the start
+    of that UTC day. See ``_provenance_lifecycle_findings``.
     """
     findings: dict[Path, tuple[ValidationFinding, ...]] = {}
 
@@ -123,17 +124,16 @@ def validate_bundle(
 
 
 _GENERATED_AT_ABSENT = (
-    "generated.at is absent; only generated.by is required (OKF v0.2 §5.2). "
-    "When at is present it must be an ISO 8601 datetime with a UTC offset"
+    "generated.at is absent; only generated.by is required (OKF v0.3 §5.2). "
+    "When at is present it must be a date or an offset-aware ISO 8601 datetime"
 )
-_STALE_AFTER_CALENDAR_DATE = (
-    "stale_after is a calendar date; OKF v0.2 §5.5 defines an absolute "
-    "instant (an ISO 8601 datetime with a UTC offset). A YYYY-MM-DD date "
-    "is the form stamp_stale_after writes, so it is a warning rather than "
-    "an error"
+_VERIFIED_REQUIRES_BOTH = (
+    "verification event requires both 'by' and 'at' (OKF v0.3 §5.2); "
+    "an event missing either is ignored"
 )
 _TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][\w-]*)\s*:")
 _SCHEMED_ACTOR = re.compile(r"[^\s:]+:\S+")
+_NO_TRUST_CUTOFF = object()
 
 
 def _provenance_lifecycle_findings(
@@ -157,17 +157,18 @@ def _provenance_lifecycle_findings(
       when ``id`` is present and not null, a non-empty string ``id``
       (``id: null`` is omitted). ``generated`` must
       be a mapping whose ``by`` is a string and whose ``at``, when
-      present, is an offset-aware ISO 8601 datetime; an offset-naive
-      timestamp is an error. ``verified`` must be a list of ``{by, at}``
-      events or one bare mapping (§5.2's shorthand), with a string ``by``
-      and an offset-aware ``at``. ``status`` must be a string.
-      ``stale_after`` must be a calendar date or an offset-aware instant;
-      anything else is an error.
+      present, is a date (start of that day, UTC) or an offset-aware ISO
+      8601 datetime; an offset-naive timestamp is an error. ``verified``
+      must be a list of ``{by, at}`` events or one bare mapping (§5.2's
+      shorthand). An event missing ``by`` or ``at`` is a warning and does
+      not count; a present ``at`` must be a date or an offset-aware
+      datetime. ``status`` must be a string. ``stale_after`` must be a
+      date or an offset-aware instant; anything else is an error.
     * **Warning** — an actor string matches neither ``scheme:id`` nor the
-      OKF v0.2 §7 actor convention,
+      OKF v0.3 §7 actor convention,
       a status string is not ``draft``, ``stable``, or ``deprecated``,
-      ``generated`` omits ``at`` (only ``by`` is required), or
-      ``stale_after`` is a ``YYYY-MM-DD`` calendar date (the stamp writer emits a date).
+      ``generated`` omits ``at`` (only ``by`` is required), or a
+      verification event omits ``by`` or ``at``.
 
     ``line`` is the 1-based line of the top-level key in ``content`` when
     that key is written at column 0 in the frontmatter block, else ``None``.
@@ -271,6 +272,8 @@ def _sources_findings(
     path: Path, sources: Any, line: int | None
 ) -> tuple[ValidationFinding, ...]:
     thawed = _thaw_lists(sources)
+    if isinstance(thawed, Mapping):
+        thawed = [thawed]
     if not isinstance(thawed, list):
         message = _rejected(lambda: _validate_existing_sources(path, thawed))
         if message is None:
@@ -304,13 +307,13 @@ def _generated_findings(
     by_finding = _actor_finding(generated.get("by"), "generated.by", line)
     if by_finding is not None:
         findings.append(by_finding)
-    if "at" not in generated:
+    if "at" not in generated or _timestamp_absent(generated.get("at")):
         findings.append(
             _shape_finding("warning", _GENERATED_AT_ABSENT, "generated.at", line)
         )
     else:
         at_message = _rejected(
-            lambda: _validate_datetime_value(
+            lambda: _validate_okf_timestamp(
                 path, generated.get("at"), field_name="generated.at"
             )
         )
@@ -369,21 +372,39 @@ def _verified_event_findings(
                 line,
             ),
         )
-    by_finding = _actor_finding(
-        entry.get("by"), "verified.by", line, error_field="verified"
-    )
-    at_message = _rejected(
-        lambda: _validate_datetime_value(
-            path, entry.get("at"), field_name="Existing verified entry 'at'"
+    findings: list[ValidationFinding] = []
+    by_absent = _timestamp_absent(entry.get("by"))
+    at_absent = _timestamp_absent(entry.get("at"))
+    if by_absent or at_absent:
+        findings.append(
+            _shape_finding("warning", _VERIFIED_REQUIRES_BOTH, "verified", line)
         )
-    )
-    findings = [by_finding] if by_finding is not None else []
-    if at_message is not None:
-        findings.append(_shape_finding("error", at_message, "verified", line))
+    if not by_absent:
+        by_finding = _actor_finding(
+            entry.get("by"), "verified.by", line, error_field="verified"
+        )
+        if by_finding is not None:
+            findings.append(by_finding)
+    if not at_absent:
+        at_message = _rejected(
+            lambda: _validate_okf_timestamp(
+                path, entry.get("at"), field_name="Existing verified entry 'at'"
+            )
+        )
+        if at_message is not None:
+            findings.append(_shape_finding("error", at_message, "verified", line))
     return tuple(findings)
 
 
+def _timestamp_absent(value: Any) -> bool:
+    """Null, an empty string, and an empty list are an absent key (OKF v0.3 §11.2)."""
+
+    return value is None or value == "" or value == [] or value == ()
+
+
 def _status_findings(status: Any, line: int | None) -> tuple[ValidationFinding, ...]:
+    if _timestamp_absent(status):
+        return ()
     if not isinstance(status, str):
         return (
             _shape_finding(
@@ -400,23 +421,88 @@ def _status_findings(status: Any, line: int | None) -> tuple[ValidationFinding, 
 def _stale_after_findings(
     path: Path, value: Any, line: int | None
 ) -> tuple[ValidationFinding, ...]:
-    # A calendar date is what stamp_stale_after writes. The spec's shape is
-    # an offset-aware instant, which _validate_datetime_value accepts and
-    # _validate_date_value rejects. Try the date validator first so a date
-    # is the documented warning rather than an instant-shaped error.
-    if (
-        _rejected(lambda: _validate_date_value(path, value, field_name="stale_after"))
-        is None
-    ):
-        return (
-            _shape_finding("warning", _STALE_AFTER_CALENDAR_DATE, "stale_after", line),
-        )
     message = _rejected(
-        lambda: _validate_datetime_value(path, value, field_name="stale_after")
+        lambda: _validate_okf_timestamp(path, value, field_name="stale_after")
     )
     if message is None:
         return ()
     return (_shape_finding("error", message, "stale_after", line),)
+
+
+def status_is_stable(status: Any) -> bool:
+    """Return whether ``status`` counts as stable for current-knowledge filters.
+
+    An absent value (``None`` or ``""``) is ``stable`` (OKF v0.3 §5.4). Any
+    other value, including an unknown string, is not stable.
+    """
+
+    return _timestamp_absent(status) or status == "stable"
+
+
+def concept_trust_tier(frontmatter: Mapping[str, Any]) -> str:
+    """Return the trust tier computed from current verification events.
+
+    A verification counts only when it has both ``by`` and ``at``, and its
+    ``at`` is on or after ``generated.at``. When ``generated`` is absent,
+    every complete event is current. The result is ``human-reviewed`` when
+    any current event uses the ``human:`` scheme, ``machine-confirmed`` when
+    current events are only non-human, and ``unverified`` otherwise.
+    """
+
+    cutoff = _trust_cutoff(frontmatter.get("generated"), "generated" in frontmatter)
+    actors = [
+        actor
+        for actor in (
+            _current_verifier(event, cutoff) for event in _verified_events(frontmatter)
+        )
+        if actor is not None
+    ]
+    if any(actor.startswith("human:") for actor in actors):
+        return "human-reviewed"
+    if actors:
+        return "machine-confirmed"
+    return "unverified"
+
+
+def _trust_cutoff(generated: Any, present: bool) -> datetime | None | object:
+    if not present or _timestamp_absent(generated):
+        return _NO_TRUST_CUTOFF
+    if not isinstance(generated, Mapping):
+        return None
+    if "at" not in generated or _timestamp_absent(generated.get("at")):
+        return None
+    return _okf_instant(generated.get("at"))
+
+
+def _verified_events(frontmatter: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+    verified = frontmatter.get("verified")
+    if isinstance(verified, Mapping):
+        return (verified,)
+    if isinstance(verified, (list, tuple)):
+        return tuple(item for item in verified if isinstance(item, Mapping))
+    return ()
+
+
+def _current_verifier(
+    event: Mapping[str, Any], cutoff: datetime | None | object
+) -> str | None:
+    by = event.get("by")
+    at = event.get("at")
+    if not isinstance(by, str) or not by or _timestamp_absent(at) or cutoff is None:
+        return None
+    instant = _okf_instant(at)
+    if instant is None:
+        return None
+    if isinstance(cutoff, datetime) and instant < cutoff:
+        return None
+    return by
+
+
+def _okf_instant(value: Any) -> datetime | None:
+    try:
+        return _validate_okf_timestamp(Path("."), value, field_name="timestamp")
+    except DocumentChangePlanningError:
+        return None
 
 
 def _committed_log_paths(bundle: BundleConfig) -> tuple[Path, ...]:

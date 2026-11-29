@@ -113,6 +113,7 @@ from okf_core.index import (
     IndexProblem,
     IndexSection,
     ParsedIndex,
+    bundle_declared_okf_version,
     concept_directories,
     declared_okf_version,
     diff_index,
@@ -120,6 +121,7 @@ from okf_core.index import (
     generate_index,
     okf_version_for_index_write,
     parse_index,
+    preserved_root_index_frontmatter,
     render_index_document,
 )
 from okf_core.listing import (
@@ -190,6 +192,7 @@ from okf_core.paths import (
     concept_id_to_path,
     is_reserved_concept_path,
     path_to_concept_id,
+    resolve_okf_path,
 )
 from okf_core.repair import (
     RepairPreparation,
@@ -208,7 +211,7 @@ from okf_core.search import (
     find_similar_concepts,
     search_concepts,
 )
-from okf_core.validation import validate_bundle
+from okf_core.validation import concept_trust_tier, status_is_stable, validate_bundle
 from okf_core.versions import is_supported_okf_version, parse_okf_version
 from okf_core.write_safety import BundleWriteSafetyProblem, check_bundle_write_safety
 
@@ -322,10 +325,12 @@ __all__ = [
     "backlinks_to",
     "build_bundle_graph",
     "build_context_pack",
+    "bundle_declared_okf_version",
     "check_attribution_consistency",
     "check_bundle_write_safety",
     "concept_directories",
     "concept_id_to_path",
+    "concept_trust_tier",
     "declared_okf_version",
     "diff_index",
     "discover_config",
@@ -375,12 +380,14 @@ __all__ = [
     "plan_stamp_stale_after",
     "plan_stamp_status",
     "plan_stamp_verified",
+    "preserved_root_index_frontmatter",
     "render_graph_json",
     "render_graph_report",
     "render_graph_summary",
     "render_index_document",
     "render_log",
     "repair_graph",
+    "resolve_okf_path",
     "run_graph_report",
     "scan_bundle",
     "search_concepts",
@@ -391,6 +398,7 @@ __all__ = [
     "stamp_stale_after",
     "stamp_status",
     "stamp_verified",
+    "status_is_stable",
     "validate_bundle",
     "validate_concept_document",
     "validate_concept_document_with_profile",

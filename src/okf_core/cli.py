@@ -43,12 +43,9 @@ from okf_core import (
     load_config,
     migrate_cache,
     neighborhood,
-    okf_version_for_index_write,
     parse_concept_document,
     plan_cache_migration,
-    plan_document_change,
     plan_document_change_from_reader,
-    render_index_document,
     run_graph_report,
     scan_bundle,
     search_concepts,
@@ -56,6 +53,7 @@ from okf_core import (
     serialize_concept_document,
     validate_bundle,
 )
+from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_append, plan_log_append
 from okf_core.moves import move_concept, plan_move_concept
 from okf_core.orientation import ORIENTATION_GUIDE
@@ -165,15 +163,22 @@ def _index_one_directory(
     entries_written = len(direct_entries) - skipped_entries
 
     index_path = d / "index.md"
-    body = render_index_document(
-        generated.body,
-        okf_version=okf_version_for_index_write(bundle, d, force),
-    )
     index_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _proposed_index(_resolved_path: Path, original_content: str) -> str:
+        return render_root_index_preserving_frontmatter(
+            generated.body,
+            bundle,
+            d,
+            original_content,
+            force=force,
+        )
 
     write_conflict: str | None = None
     try:
-        plan = plan_document_change(bundle, index_path, body, allow_missing=True)
+        plan = plan_document_change_from_reader(
+            bundle, index_path, _proposed_index, allow_missing=True
+        )
         apply_document_change(bundle, plan)
     except DocumentChangeError as exc:
         # Catch the base class, not an enumerated subset: a target replaced
@@ -362,8 +367,9 @@ def validate(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     fields `sources`, `generated`, `verified`, `status`, and `stale_after`
     are checked for malformed values (errors). Actor strings outside the
     `scheme:id` and `<producer>/<version>` conventions, unknown status
-    strings, unmatched footnotes, missing `generated.at`, and calendar-date
-    `stale_after` are warnings.
+    strings, unmatched footnotes, missing `generated.at`, and a verification
+    event missing `by` or `at` are warnings. A date-only timestamp is valid
+    (the start of that day in UTC).
     Emits findings as JSON unless quiet is True.
     """
     cfg, bundle = _load(config_path, bundle_name)

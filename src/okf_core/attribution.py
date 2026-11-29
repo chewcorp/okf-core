@@ -335,6 +335,9 @@ def _declared_source_ids(frontmatter: Mapping[str, Any]) -> tuple[str, ...]:
     variants are accepted rather than the concrete ``list``/``dict`` types.
     """
     sources = frontmatter.get("sources")
+    # §11.2: a list field may be written as one mapping.
+    if isinstance(sources, Mapping):
+        sources = (sources,)
     if not isinstance(sources, (list, tuple)):
         return ()
     ids: list[str] = []

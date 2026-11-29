@@ -267,14 +267,8 @@ The events table is sharded daily.[^ga4-schema]
 """
 
 _GENERATED_AT_ABSENT = (
-    "generated.at is absent; only generated.by is required (OKF v0.2 §5.2). "
-    "When at is present it must be an ISO 8601 datetime with a UTC offset"
-)
-_STALE_AFTER_CALENDAR_DATE = (
-    "stale_after is a calendar date; OKF v0.2 §5.5 defines an absolute "
-    "instant (an ISO 8601 datetime with a UTC offset). A YYYY-MM-DD date "
-    "is the form stamp_stale_after writes, so it is a warning rather than "
-    "an error"
+    "generated.at is absent; only generated.by is required (OKF v0.3 §5.2). "
+    "When at is present it must be a date or an offset-aware ISO 8601 datetime"
 )
 
 
@@ -367,12 +361,6 @@ def test_validate_bundle_tolerates_spec_permissive_v02_shapes(
             "---\ntype: concept\nverified: [nope]\n---\nBody\n",
             "verified",
             "entry must be a mapping",
-            3,
-        ),
-        (
-            "---\ntype: concept\nverified:\n  - { by: null, at: 2026-06-25T09:00:00Z }\n---\nBody\n",
-            "verified",
-            "must be a string",
             3,
         ),
         (
@@ -496,7 +484,7 @@ def test_validate_bundle_warns_when_generated_omits_at(tmp_path: Path) -> None:
     )
 
 
-def test_validate_bundle_errors_when_generated_at_is_null(tmp_path: Path) -> None:
+def test_validate_bundle_warns_when_generated_at_is_null(tmp_path: Path) -> None:
     config, bundle, docs_root = _default_docs_bundle(tmp_path)
     concept = docs_root / "generated.md"
     _write_concept(
@@ -506,12 +494,14 @@ def test_validate_bundle_errors_when_generated_at_is_null(tmp_path: Path) -> Non
 
     findings = validate_bundle(bundle, config)
 
-    assert len(findings[concept]) == 1
-    finding = findings[concept][0]
-    assert finding.severity == "error"
-    assert finding.field == "generated.at"
-    assert finding.line == 3
-    assert "datetime" in finding.message
+    assert findings[concept] == (
+        ValidationFinding(
+            severity="warning",
+            message=_GENERATED_AT_ABSENT,
+            field="generated.at",
+            line=3,
+        ),
+    )
 
 
 def test_shape_check_reports_unparseable_frontmatter(tmp_path: Path) -> None:
@@ -588,7 +578,7 @@ okf_cache_dir = ".okf-cache"
     assert second[concept] == first[concept]
 
 
-def test_validate_bundle_warns_on_calendar_date_stale_after(tmp_path: Path) -> None:
+def test_validate_bundle_accepts_date_only_stale_after(tmp_path: Path) -> None:
     config, bundle, docs_root = _default_docs_bundle(tmp_path)
     concept = docs_root / "stale.md"
     _write_concept(
@@ -598,14 +588,7 @@ def test_validate_bundle_warns_on_calendar_date_stale_after(tmp_path: Path) -> N
 
     findings = validate_bundle(bundle, config)
 
-    assert findings[concept] == (
-        ValidationFinding(
-            severity="warning",
-            message=_STALE_AFTER_CALENDAR_DATE,
-            field="stale_after",
-            line=3,
-        ),
-    )
+    assert concept not in findings
 
 
 def test_validate_bundle_reports_index_drift_for_stale_committed_index(

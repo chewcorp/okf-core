@@ -17,6 +17,7 @@ from markdown_it import MarkdownIt
 from okf_core.cache_db import CacheProblem
 from okf_core.config import BundleConfig
 from okf_core.documents import DocumentParseError, parse_concept_document
+from okf_core.index import bundle_declared_okf_version
 from okf_core.manifest import BundleManifest, ConceptManifestEntry, scan_bundle
 from okf_core.markdown_engine import link_children, render_inline_children
 from okf_core.patching import (
@@ -28,6 +29,7 @@ from okf_core.paths import (
     ConceptPathError,
     is_reserved_concept_path,
     path_to_concept_id,
+    resolve_okf_path,
 )
 
 if TYPE_CHECKING:
@@ -195,6 +197,8 @@ def extract_markdown_links(markdown: str) -> tuple[MarkdownLink, ...]:
 def _resolve_entry_links(
     bundle: BundleConfig,
     entry: ConceptManifestEntry,
+    *,
+    okf_version: tuple[int, int] | None,
 ) -> tuple[list[ConceptLink] | None, GraphProblem | None]:
     """Read, parse, and extract links for one concept entry.
 
@@ -215,7 +219,9 @@ def _resolve_entry_links(
 
     resolved_extracted: list[ConceptLink] = []
     for markdown_link in extract_markdown_links(document.body):
-        link = _resolve_concept_link(bundle, entry, markdown_link)
+        link = _resolve_concept_link(
+            bundle, entry, markdown_link, okf_version=okf_version
+        )
         if link is not None:
             resolved_extracted.append(link)
     return resolved_extracted, None
@@ -237,6 +243,7 @@ def build_bundle_graph(
     try:
         pm.hook.okf_start_graph(bundle=bundle)
         resolved_manifest = manifest if manifest is not None else scan_bundle(bundle)
+        okf_version = bundle_declared_okf_version(bundle)
         concept_ids = {entry.concept_id for entry in resolved_manifest.concepts}
         resolved_links: list[ConceptLink] = []
         broken_links: list[ConceptLink] = []
@@ -255,17 +262,22 @@ def build_bundle_graph(
             entry_links = pm.hook.okf_fetch_resolve_links(entry=entry, bundle=bundle)
             problem = None
             if entry_links is None:
-                entry_links, problem = _resolve_entry_links(bundle, entry)
+                entry_links, problem = _resolve_entry_links(
+                    bundle, entry, okf_version=okf_version
+                )
                 if problem is not None:
                     problems.append(problem)
                     entry_links = None
 
             if entry_links is not None:
-                for link in entry_links:
-                    if link.target_concept_id in concept_ids:
-                        resolved_links.append(link)
-                    else:
-                        broken_links.append(link)
+                entry_links = _merge_path_field_links(
+                    bundle, entry, entry_links, okf_version=okf_version
+                )
+                resolved, broken = _partition_visible_links(
+                    entry_links, concept_ids, bundle
+                )
+                resolved_links.extend(resolved)
+                broken_links.extend(broken)
 
             pm.hook.okf_exit_resolve_links(
                 entry=entry,
@@ -516,6 +528,7 @@ def _collect_linked_pairs_and_prose(
     linked_pairs: set[tuple[str, str]] = set()
     prose_bodies: dict[str, tuple[str, str]] = {}
     problems: list[GraphProblem] = []
+    okf_version = bundle_declared_okf_version(bundle)
     for source_id, (source_path, _) in all_concepts.items():
         try:
             content = source_path.read_text(encoding="utf-8")
@@ -559,6 +572,7 @@ def _collect_linked_pairs_and_prose(
                 bundle,
                 _MinimalEntry(source_id, source_path),
                 md_link,
+                okf_version=okf_version,
             )
             if link is not None and link.target_concept_id is not None:
                 linked_pairs.add((source_id, link.target_concept_id))
@@ -613,10 +627,92 @@ def _graph_problem(
     )
 
 
+def _merge_path_field_links(
+    bundle: BundleConfig,
+    entry: ConceptManifestEntry,
+    links: list[ConceptLink] | Sequence[ConceptLink],
+    *,
+    okf_version: tuple[int, int] | None,
+) -> list[ConceptLink]:
+    """Add path-field edges that are not already represented by ``links``.
+
+    OKF v0.3 §6.4: a path field that resolves to a concept is a graph edge.
+    Cached link lists from before that rule are filled in here; a target
+    string already present is left as the existing link.
+    """
+
+    merged = list(links)
+    seen = {link.target for link in merged}
+    for reference in _path_field_references(entry.frontmatter):
+        if reference in seen:
+            continue
+        seen.add(reference)
+        link = _resolve_concept_link(
+            bundle,
+            entry,
+            MarkdownLink(text="", target=reference, title=None),
+            okf_version=okf_version,
+        )
+        if link is not None:
+            merged.append(link)
+    return merged
+
+
+def _path_field_references(frontmatter: Mapping[str, Any]) -> tuple[str, ...]:
+    found: list[str] = []
+    for key in ("resource", "superseded_by", "computation"):
+        _append_path_reference(found, frontmatter.get(key))
+    for key in ("executor", "attester"):
+        nested = frontmatter.get(key)
+        if isinstance(nested, Mapping):
+            _append_path_reference(found, nested.get("resource"))
+    sources = frontmatter.get("sources")
+    if isinstance(sources, Mapping):
+        sources = (sources,)
+    if isinstance(sources, (list, tuple)):
+        for source in sources:
+            if isinstance(source, Mapping):
+                _append_path_reference(found, source.get("resource"))
+    return tuple(found)
+
+
+def _append_path_reference(found: list[str], value: Any) -> None:
+    reference = _concept_path_reference(value)
+    if reference is not None:
+        found.append(reference)
+
+
+def _concept_path_reference(value: Any) -> str | None:
+    """Return ``value`` when it is an in-bundle concept path, else ``None``.
+
+    Absolute URLs and prose scope descriptors are not path fields. A value
+    counts when its path is root-anchored, directory-relative, or names a
+    Markdown concept.
+    """
+
+    if not isinstance(value, str) or not value.strip():
+        return None
+    reference = value.strip()
+    try:
+        parsed = urlsplit(reference)
+    except ValueError:
+        return None
+    if parsed.scheme or not parsed.path:
+        return None
+    path = parsed.path
+    if " " in path and not path.endswith(".md"):
+        return None
+    if path.endswith(".md") or path.startswith(("/", "./", "../")) or "/" in path:
+        return reference
+    return None
+
+
 def _resolve_concept_link(
     bundle: BundleConfig,
     source: ConceptManifestEntry | _MinimalEntry,
     markdown_link: MarkdownLink,
+    *,
+    okf_version: tuple[int, int] | None,
 ) -> ConceptLink | None:
     target = markdown_link.target.strip()
     if not target:
@@ -640,10 +736,12 @@ def _resolve_concept_link(
         return None
 
     try:
-        if path.startswith("/"):
-            target_path = (bundle.bundle_root / path.lstrip("/")).resolve(strict=False)
-        else:
-            target_path = (source.path.parent / path).resolve(strict=False)
+        target_path = resolve_okf_path(
+            path,
+            containing_file=source.path,
+            bundle_root=bundle.bundle_root,
+            okf_version=okf_version,
+        )
     except ValueError:
         # A decoded href can contain characters invalid in a filesystem path
         # (e.g. "%00" decodes to an embedded NUL), which raises ValueError
@@ -654,8 +752,9 @@ def _resolve_concept_link(
     try:
         target_concept_id = path_to_concept_id(target_path, bundle)
     except ConceptPathError:
-        if _is_ignored_reserved_path(target_path, bundle):
-            return None
+        # Keep the href even when this version's target is reserved. The
+        # cache replays stored hrefs, and a later okf_version can resolve
+        # the same reference to a different, non-reserved path.
         target_concept_id = None
 
     return ConceptLink(
@@ -692,6 +791,32 @@ def _is_ignored_reserved_path(path: Path, bundle: BundleConfig) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _counts_as_graph_link(link: ConceptLink, bundle: BundleConfig) -> bool:
+    """A reserved in-bundle target is not a visible edge.
+
+    The link is still kept on the entry so the cache can store its href.
+    """
+
+    return not _is_ignored_reserved_path(link.target_path, bundle)
+
+
+def _partition_visible_links(
+    links: Sequence[ConceptLink],
+    concept_ids: set[str],
+    bundle: BundleConfig,
+) -> tuple[list[ConceptLink], list[ConceptLink]]:
+    resolved: list[ConceptLink] = []
+    broken: list[ConceptLink] = []
+    for link in links:
+        if not _counts_as_graph_link(link, bundle):
+            continue
+        if link.target_concept_id in concept_ids:
+            resolved.append(link)
+        else:
+            broken.append(link)
+    return resolved, broken
 
 
 # ---------------------------------------------------------------------------

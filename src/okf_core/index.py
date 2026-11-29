@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -12,6 +12,7 @@ import yaml
 
 from okf_core.documents import (
     ConceptDocument,
+    DocumentParseError,
     ValidationFinding,
     parse_concept_document,
     serialize_concept_document,
@@ -25,7 +26,11 @@ from okf_core.markdown_engine import render_inline_children as _render_inline_ch
 from okf_core.markdown_engine import render_span as _render_span
 from okf_core.markdown_engine import text_children as _text_children
 from okf_core.markdown_engine import token_line as _token_line
-from okf_core.versions import normalize_okf_version_declaration
+from okf_core.versions import (
+    OkfVersionError,
+    normalize_okf_version_declaration,
+    parse_okf_version,
+)
 
 if TYPE_CHECKING:
     from okf_core.config import BundleConfig, ProfileConfig, TaxonomyConfig
@@ -89,14 +94,122 @@ class ParsedIndex:
     problems: tuple[IndexParseProblem, ...] = ()
 
 
-def render_index_document(body: str, okf_version: str | None = None) -> str:
-    """Render complete ``index.md`` content with optional root version metadata."""
+def render_index_document(
+    body: str,
+    okf_version: str | None = None,
+    *,
+    frontmatter: Mapping[str, Any] | None = None,
+) -> str:
+    """Render complete ``index.md`` content with optional root frontmatter.
 
-    if okf_version is None:
+    ``okf_version`` is the version to declare, or ``None`` to omit that key.
+    ``frontmatter`` carries the other root-index keys to keep (``title``,
+    ``description``, ``license``, extension keys, and anything else already
+    on the file). A version key inside ``frontmatter`` is ignored; pass it
+    as ``okf_version``. An empty field set leaves the body unchanged.
+    """
+
+    fields = {
+        key: value for key, value in (frontmatter or {}).items() if key != "okf_version"
+    }
+    if okf_version is not None:
+        fields = {"okf_version": okf_version, **fields}
+    if not fields:
         return body
-    return serialize_concept_document(
-        ConceptDocument(frontmatter={"okf_version": okf_version}, body=body)
-    )
+    return serialize_concept_document(ConceptDocument(frontmatter=fields, body=body))
+
+
+def render_root_index_preserving_frontmatter(
+    body: str,
+    bundle: BundleConfig,
+    target_dir: Path,
+    existing_content: str,
+    *,
+    force: bool,
+) -> str:
+    """Render ``index.md`` from the same bytes a write plan just read.
+
+    The root index keeps every frontmatter key except ``okf_version``, which
+    follows the configured version, then ``--force``, then the declaration in
+    ``existing_content``. Subdirectory indexes stay body-only. Call this from
+    the write planner's reader so a concurrent edit is part of both the
+    proposal and the baseline hash.
+    """
+
+    if target_dir.resolve() != bundle.bundle_root.resolve():
+        return body
+    version = bundle.okf_version
+    frontmatter: dict[str, Any] = {}
+    if existing_content:
+        frontmatter, declared = _root_frontmatter_and_version(existing_content)
+        if version is None and not force:
+            version = declared
+    return render_index_document(body, okf_version=version, frontmatter=frontmatter)
+
+
+def _root_frontmatter_and_version(content: str) -> tuple[dict[str, Any], str | None]:
+    try:
+        document = parse_concept_document(content)
+    except DocumentParseError:
+        return {}, None
+    frontmatter = {
+        key: value
+        for key, value in document.frontmatter.items()
+        if key != "okf_version"
+    }
+    try:
+        declared = declared_okf_version(content)
+    except OkfVersionError:
+        declared = None
+    return frontmatter, declared
+
+
+def preserved_root_index_frontmatter(
+    bundle: BundleConfig, target_dir: Path
+) -> dict[str, Any]:
+    """Return root ``index.md`` frontmatter to keep across regeneration.
+
+    Subdirectory indexes have no frontmatter (§8). The ``okf_version`` key is
+    omitted here; ``okf_version_for_index_write`` decides that key. A missing
+    or unreadable root index contributes nothing.
+    """
+
+    if target_dir.resolve() != bundle.bundle_root.resolve():
+        return {}
+    index_path = bundle.bundle_root / "index.md"
+    if not index_path.is_file():
+        return {}
+    try:
+        document = parse_concept_document(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, DocumentParseError):
+        return {}
+    return {
+        key: value
+        for key, value in document.frontmatter.items()
+        if key != "okf_version"
+    }
+
+
+def bundle_declared_okf_version(bundle: BundleConfig) -> tuple[int, int] | None:
+    """Return the root index ``okf_version``, or ``None`` when undeclared.
+
+    An unreadable or invalid declaration is ``None`` (unversioned). Callers
+    that need the v0.2 path fallback treat ``None`` the same as 0.2 or earlier.
+    """
+
+    index_path = bundle.bundle_root / "index.md"
+    if not index_path.is_file():
+        return None
+    try:
+        declared = declared_okf_version(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, DocumentParseError, OkfVersionError):
+        return None
+    if declared is None:
+        return None
+    try:
+        return parse_okf_version(declared)
+    except OkfVersionError:
+        return None
 
 
 def declared_okf_version(content: str) -> str | None:

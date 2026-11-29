@@ -852,6 +852,33 @@ def _validate_datetime_value(path: Path, value: Any, *, field_name: str) -> date
     return candidate
 
 
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_okf_timestamp(path: Path, value: Any, *, field_name: str) -> datetime:
+    """Accept a date (start of that UTC day) or an offset-aware datetime.
+
+    OKF v0.3 §5 accepts a date-only timestamp. A datetime with no offset
+    stays invalid. New stamp writers still require a full datetime; this
+    helper is for values already stored in a document.
+    """
+
+    if isinstance(value, datetime):
+        return _validate_datetime_value(path, value, field_name=field_name)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
+    if isinstance(value, str) and _DATE_ONLY.fullmatch(value):
+        try:
+            parsed = date.fromisoformat(value)
+        except ValueError as exc:
+            raise DocumentChangePlanningError(
+                path,
+                f"{field_name} must be an ISO 8601 date (YYYY-MM-DD): {value!r} ({exc})",
+            ) from exc
+        return datetime(parsed.year, parsed.month, parsed.day, tzinfo=timezone.utc)
+    return _validate_datetime_value(path, value, field_name=field_name)
+
+
 def _validate_date_value(path: Path, value: Any, *, field_name: str) -> date:
     """Validate/coerce ``value`` into a ``datetime.date`` for a §5.5 ``stale_after`` field.
 
@@ -1155,10 +1182,26 @@ def _validate_verified_entry(path: Path, entry: Any, *, context: str) -> dict[st
     validated_by = _validate_actor_string(
         path, entry.get("by"), field_name=f"{context} verified entry 'by'"
     )
-    validated_at = _validate_datetime_value(
+    # Validate ``at`` but keep the original value. A date-only timestamp and
+    # any extension keys must survive an append; the normalized instant is
+    # only for the duplicate check below.
+    _validate_okf_timestamp(
         path, entry.get("at"), field_name=f"{context} verified entry 'at'"
     )
-    return {"by": validated_by, "at": validated_at}
+    # Keep the original mapping, including extension fields. YAML may have
+    # used a non-string key (a year); the frontmatter writer only accepts
+    # string keys, so those keys are stringified without dropping the value.
+    preserved = _with_string_keys(dict(entry))
+    preserved["by"] = validated_by
+    return preserved
+
+
+def _with_string_keys(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _with_string_keys(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_with_string_keys(item) for item in value]
+    return value
 
 
 def _validate_existing_verified(path: Path, verified: Any) -> list[dict[str, Any]]:
@@ -1189,6 +1232,19 @@ def _validate_existing_verified(path: Path, verified: Any) -> list[dict[str, Any
     )
 
 
+def _same_verification_instant(existing: Any, candidate: Any) -> bool:
+    """Compare two ``verified.at`` values after the v0.3 date-only rule."""
+
+    if existing == candidate:
+        return True
+    try:
+        left = _validate_okf_timestamp(Path("."), existing, field_name="verified.at")
+        right = _validate_okf_timestamp(Path("."), candidate, field_name="verified.at")
+    except DocumentChangePlanningError:
+        return False
+    return left == right
+
+
 def _append_verified_event(
     current: Sequence[Mapping[str, Any]],
     candidate: Mapping[str, Any],
@@ -1206,8 +1262,10 @@ def _append_verified_event(
     existing bare-mapping value into list form. On no match, ``candidate``
     is appended to the end.
     """
+    candidate_at = candidate["at"]
     if any(
-        entry["by"] == candidate["by"] and entry["at"] == candidate["at"]
+        entry["by"] == candidate["by"]
+        and _same_verification_instant(entry.get("at"), candidate_at)
         for entry in current
     ):
         return list(current), False

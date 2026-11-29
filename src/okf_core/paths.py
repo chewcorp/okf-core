@@ -110,3 +110,35 @@ def _is_within_root(path: Path, root: Path) -> bool:
 def _is_reserved_filename(path: Path, bundle: BundleConfig) -> bool:
     reserved_filenames = {filename.casefold() for filename in bundle.reserved_filenames}
     return path.name.casefold() in reserved_filenames
+
+
+def resolve_okf_path(
+    reference: str,
+    *,
+    containing_file: Path,
+    bundle_root: Path,
+    okf_version: tuple[int, int] | None,
+) -> Path:
+    """Resolve one in-bundle link or path-field reference to a filesystem path.
+
+    A leading ``/`` resolves from ``bundle_root``. Any other reference resolves
+    from the directory of ``containing_file`` (OKF v0.3 §6). When that target
+    does not exist and ``okf_version`` is 0.2 or earlier, or the bundle
+    declares no version, a target that does exist at the bundle root is used
+    instead (§6.2, §12.1). The returned path may still be missing; callers
+    treat that as a broken reference.
+    """
+
+    root = bundle_root.resolve(strict=False)
+    if reference.startswith("/"):
+        return (root / reference.lstrip("/")).resolve(strict=False)
+    relative = (containing_file.parent / reference).resolve(strict=False)
+    if _uses_bundle_root_fallback(okf_version) and not relative.exists():
+        rooted = (root / reference).resolve(strict=False)
+        if rooted.exists():
+            return rooted
+    return relative
+
+
+def _uses_bundle_root_fallback(okf_version: tuple[int, int] | None) -> bool:
+    return okf_version is None or okf_version <= (0, 2)
