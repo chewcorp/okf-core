@@ -364,7 +364,8 @@ def validate(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     every existing log.md matching the bundle's include globs and not excluded
     for OKF v0.3 §9: no frontmatter, ISO 8601 YYYY-MM-DD date headings, and
     newest-first section order (errors). A leading thematic break before a
-    heading is not frontmatter. When present, the v0.2
+    heading is not frontmatter unless a key-shaped line appears before the
+    next --- delimiter. When present, the v0.2
     fields `sources`, `generated`, `verified`, `status`, and `stale_after`
     are checked for malformed values (errors). Actor strings outside the
     `scheme:id` and `<producer>/<version>` conventions, unknown status

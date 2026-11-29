@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -28,7 +28,7 @@ from okf_core.cli import cli
 from okf_core.config import load_config
 from okf_core.documents import ConceptDocument
 from okf_core.index import render_root_index_preserving_frontmatter
-from okf_core.logs import log_conformance_findings
+from okf_core.logs import log_conformance_findings, plan_log_append
 from okf_core.patching import (
     DocumentChangePlanningError,
     _same_verification_instant,
@@ -329,7 +329,7 @@ def test_leading_thematic_break_is_not_log_frontmatter() -> None:
     assert log_conformance_findings(parsed) == ()
 
 
-@pytest.mark.parametrize("title", ["# Log", "   # Log", "Ops: Log\n========"])
+@pytest.mark.parametrize("title", ["# Log", "   # Log", "Ops Log\n======="])
 def test_leading_thematic_break_with_later_break_is_not_frontmatter(title: str) -> None:
     content = (
         f"---\n{title}\n\n"
@@ -343,11 +343,42 @@ def test_leading_thematic_break_with_later_break_is_not_frontmatter(title: str) 
     )
 
 
-@pytest.mark.parametrize("preamble", ["key: v", "#metadata\nkey: v"])
+@pytest.mark.parametrize(
+    "preamble", ["key: v", "#metadata\nkey: v", "Ops: Log\n========"]
+)
 def test_log_frontmatter_is_reported_with_a_later_thematic_break(preamble: str) -> None:
     content = f"---\n{preamble}\n---\n# Log\n\n## 2026-11-28\n\n- entry\n\n---\n"
 
     assert "log.md has no frontmatter" in {
+        problem.message for problem in parse_log(content).problems
+    }
+
+
+@pytest.mark.parametrize("key", ["key", "x.owner"])
+def test_log_frontmatter_key_after_a_comment_is_reported(key: str) -> None:
+    content = f"---\n# metadata\n{key}: v\n\n---\n# Log\n\n## 2026-11-28\n\n- a\n"
+
+    assert "log.md has no frontmatter" in {
+        problem.message for problem in parse_log(content).problems
+    }
+
+
+def test_log_frontmatter_key_after_a_comment_blocks_append(tmp_path: Path) -> None:
+    content = "---\n# metadata\nkey: v\n\n---\n# Log\n\n## 2026-11-28\n\n- a\n"
+    log_path = tmp_path / "log.md"
+    log_path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(DocumentChangePlanningError, match="unparseable"):
+        plan_log_append(_bundle(tmp_path), "New entry.", date=date(2026, 11, 29))
+
+    assert log_path.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.parametrize("rest", ["key: v\n", "---\n\nkey: v\n\n---\n"])
+def test_log_key_outside_initial_delimiters_is_not_frontmatter(rest: str) -> None:
+    content = f"---\n# Log\n\n{rest}"
+
+    assert "log.md has no frontmatter" not in {
         problem.message for problem in parse_log(content).problems
     }
 

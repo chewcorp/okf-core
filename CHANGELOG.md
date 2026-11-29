@@ -12,7 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `parse_log` and `okf validate` no longer mistake a leading thematic break before a heading for log frontmatter when another `---` appears later. (CCP-1185)
+- `parse_log` and `okf validate` no longer mistake a leading thematic break before a heading for log frontmatter unless a key-shaped line appears before the next `---`. (CCP-1185)
 - Cached graph links preserve Markdown link titles. Existing caches need `okf migrate-db` to upgrade to schema version 2 and refresh their cached links on the next graph build. (CCP-1185)
 
 ## [0.6.1] - 2026-11-28

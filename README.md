@@ -220,7 +220,7 @@ Findings also include an index freshness check: for every concept-bearing direct
 
 Findings also include a log conformance check (OKF v0.3 §9). An existing `log.md` at any hierarchy level is checked only if its path matches the bundle's include globs and is not excluded. `log.md` has no frontmatter. Date headings must be valid ISO 8601 `YYYY-MM-DD` calendar dates, and date-grouped sections must be newest first. Frontmatter, a heading that is not that form, a later section that is not strictly older than the previous one (including duplicate dates), and an in-scope `log.md` that cannot be read are `severity="error"` findings keyed at the `log.md` path. Unlike index drift, these errors affect the exit code.
 
-A leading `---` before a log heading is a thematic break, not frontmatter, even when another `---` occurs later in the log.
+A leading `---` before a log heading is a thematic break, not frontmatter, unless a key-shaped line appears before the next `---`.
 
 Use `--quiet` or `-q` to suppress validation findings (on stdout) and the validation summary (on stderr), leaving the exit code as the sole signal for validation success/failure. Note that configuration/load errors (which exit with code `2`) are still printed to stderr.
 
