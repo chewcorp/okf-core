@@ -329,6 +329,28 @@ def test_leading_thematic_break_is_not_log_frontmatter() -> None:
     assert log_conformance_findings(parsed) == ()
 
 
+@pytest.mark.parametrize("title", ["# Log", "Ops: Log\n========"])
+def test_leading_thematic_break_with_later_break_is_not_frontmatter(title: str) -> None:
+    content = (
+        f"---\n{title}\n\n"
+        "## 2026-11-28\n\n- did a thing\n\n"
+        "---\n\n## 2026-11-27\n\n- other\n"
+    )
+
+    assert all(
+        problem.message != "log.md has no frontmatter"
+        for problem in parse_log(content).problems
+    )
+
+
+def test_log_frontmatter_is_reported_with_a_later_thematic_break() -> None:
+    content = "---\nkey: v\n---\n# Log\n\n## 2026-11-28\n\n- entry\n\n---\n"
+
+    assert "log.md has no frontmatter" in {
+        problem.message for problem in parse_log(content).problems
+    }
+
+
 def test_quoted_string_survives_index_serialization() -> None:
     document = parse_concept_document(
         "---\nokf_version: '0.3'\nx-release: '1e3'\n---\n# Index\n"

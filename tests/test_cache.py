@@ -268,6 +268,34 @@ def test_links_caching_and_inbound_outbound(tmp_path: Path) -> None:
     assert graph2.links[0].text == "B"
 
 
+@pytest.mark.parametrize(("suffix", "title"), [(' "Title"', "Title"), ("", None)])
+def test_cached_link_preserves_title(
+    tmp_path: Path, suffix: str, title: str | None
+) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", "type: concept\n", body=f"[t](other.md{suffix})\n")
+    _write_concept(root / "other.md", "type: concept\n")
+    bundle = BundleConfig(
+        name="docs",
+        bundle_root=root,
+        include=("**/*.md",),
+        exclude=(),
+        reserved_filenames=("index.md", "log.md"),
+        concept_path_strategy="relative-path",
+        okf_cache_dir=tmp_path / "custom-cache",
+    )
+    manifest = scan_bundle(bundle)
+    entry = next(entry for entry in manifest.concepts if entry.concept_id == "a")
+    plugin = SqliteCachePlugin(bundle, open_cache(bundle))
+
+    assert plugin.okf_fetch_resolve_links(entry, bundle) is None
+    cold = build_bundle_graph(bundle, manifest=manifest)
+    warm = plugin.okf_fetch_resolve_links(entry, bundle)
+
+    assert cold.links[0].title == title
+    assert warm == list(cold.links)
+
+
 def test_cached_link_target_path_is_percent_decoded(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     _write_concept(root / "a.md", "type: concept\n", body="See [old](old%20file.md).\n")

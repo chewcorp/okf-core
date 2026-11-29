@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **OKF v0.3 support** (`SUPPORTED_OKF_VERSION` is `(0, 3)`): a bundle may declare `okf_version: "0.3"` and `okf validate` plus the write paths accept it. A path without a leading `/` resolves from the containing file's directory; bundles declared 0.2 or earlier, or with no `okf_version`, still fall back to the bundle root when that relative target is missing. `concept_trust_tier` counts a verification only when its `at` is on or after `generated.at`. Deprecated concepts may set `superseded_by`. Root `index.md` keeps `title`, `description`, `license`, and other frontmatter across `okf index`. `x-` extension keys are accepted. Date-only timestamps are valid as the start of that UTC day. Unknown `status` values are not stable (`status_is_stable`). `log.md` frontmatter is a conformance error. Frontmatter parses as YAML 1.2 core schema, and a verification event needs both `by` and `at`. (CCP-1182)
 
+### Fixed
+
+- `parse_log` and `okf validate` no longer mistake a leading thematic break before a heading for log frontmatter when another `---` appears later. (CCP-1185)
+- Cached graph links preserve Markdown link titles. Existing caches need `okf migrate-db` to upgrade to schema version 2 and refresh their cached links on the next graph build. (CCP-1185)
+
 ## [0.6.1] - 2026-11-28
 
 ### Added

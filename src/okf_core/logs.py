@@ -177,6 +177,9 @@ def parse_log(content: str) -> ParsedLog:
     merged into ``.title``, however many date headings, valid or malformed,
     intervene.
 
+    A leading thematic break before a heading is not frontmatter, even if
+    another ``---`` occurs later.
+
     Each ``## YYYY-MM-DD`` heading starts a date section; headings that are
     not valid ISO 8601 ``YYYY-MM-DD`` calendar dates are reported as
     ``LogParseProblem`` objects and that section's entries are skipped
@@ -230,17 +233,13 @@ def parse_log(content: str) -> ParsedLog:
 def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
     """OKF v0.3 §9: ``log.md`` has no frontmatter.
 
-    A frontmatter block is an opening ``---`` line and a later closing
-    ``---`` line. A single leading ``---`` is a Markdown thematic break.
+    A leading ``---`` followed by a heading is a Markdown thematic break,
+    even when there is another ``---`` later in the log.
     """
 
     lines = content.splitlines()
     if not lines or lines[0] != "---":
         return None
-    if "---" in lines[1:]:
-        return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
-    # Key lines before the first heading, and no closer, are unterminated
-    # frontmatter. A thematic break is ``---`` then a heading.
     for index, line in enumerate(lines[1:], start=1):
         if not line.strip():
             continue
@@ -248,7 +247,9 @@ def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
             return None
         if _LOG_KEY_LINE.match(line):
             return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
-        return None
+        break
+    if "---" in lines[1:]:
+        return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
     return None
 
 

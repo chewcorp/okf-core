@@ -362,8 +362,9 @@ def validate(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     concept-bearing directory's committed index.md for drift against a fresh
     regeneration (advisory warnings only; never affects the exit code), and
     every existing log.md matching the bundle's include globs and not excluded
-    for OKF v0.2 §9 date-heading format (ISO 8601 YYYY-MM-DD) and newest-first
-    section order (error severity; affects the exit code). When present, the v0.2
+    for OKF v0.3 §9: no frontmatter, ISO 8601 YYYY-MM-DD date headings, and
+    newest-first section order (errors). A leading thematic break before a
+    heading is not frontmatter. When present, the v0.2
     fields `sources`, `generated`, `verified`, `status`, and `stale_after`
     are checked for malformed values (errors). Actor strings outside the
     `scheme:id` and `<producer>/<version>` conventions, unknown status
@@ -1958,9 +1959,10 @@ def migrate_db_cmd(
     applies each pending version step inside one write transaction and
     stamps PRAGMA user_version; a missing or empty file is created at the
     current version, and a file already at the current version is left
-    untouched. Exit 0 in every one of those cases, 2 when the bundle has no
-    okf_cache_dir, and 1 when the migration fails or the file was written
-    by a newer okf-core than this one.
+    untouched. The next graph build refreshes links cached before Markdown
+    link titles were stored. Exit 0 in every one of those cases, 2 when the
+    bundle has no okf_cache_dir, and 1 when the migration fails or the file
+    was written by a newer okf-core than this one.
     """
     _, bundle = _load(config_path, bundle_name)
     if bundle.okf_cache_dir is None:
