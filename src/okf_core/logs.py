@@ -31,6 +31,7 @@ _DATE_FORM = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MALFORMED_DATE_HEADING_PREFIX = "skipped malformed date heading"
 _LOG_HAS_FRONTMATTER = "log.md has no frontmatter"
 _LOG_KEY_LINE = re.compile(r"^[A-Za-z_][\w-]*\s*:")
+_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 _SETEXT_H1_UNDERLINE = re.compile(r"=+")
 
 
@@ -243,7 +244,7 @@ def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
     for index, line in enumerate(lines[1:], start=1):
         if not line.strip():
             continue
-        if line.startswith("#") or _next_nonempty_is_setext_h1(lines, index):
+        if _ATX_HEADING.match(line) or _next_nonempty_is_setext_h1(lines, index):
             return None
         if _LOG_KEY_LINE.match(line):
             return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)

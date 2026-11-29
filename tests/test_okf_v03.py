@@ -329,7 +329,7 @@ def test_leading_thematic_break_is_not_log_frontmatter() -> None:
     assert log_conformance_findings(parsed) == ()
 
 
-@pytest.mark.parametrize("title", ["# Log", "Ops: Log\n========"])
+@pytest.mark.parametrize("title", ["# Log", "   # Log", "Ops: Log\n========"])
 def test_leading_thematic_break_with_later_break_is_not_frontmatter(title: str) -> None:
     content = (
         f"---\n{title}\n\n"
@@ -343,8 +343,9 @@ def test_leading_thematic_break_with_later_break_is_not_frontmatter(title: str) 
     )
 
 
-def test_log_frontmatter_is_reported_with_a_later_thematic_break() -> None:
-    content = "---\nkey: v\n---\n# Log\n\n## 2026-11-28\n\n- entry\n\n---\n"
+@pytest.mark.parametrize("preamble", ["key: v", "#metadata\nkey: v"])
+def test_log_frontmatter_is_reported_with_a_later_thematic_break(preamble: str) -> None:
+    content = f"---\n{preamble}\n---\n# Log\n\n## 2026-11-28\n\n- entry\n\n---\n"
 
     assert "log.md has no frontmatter" in {
         problem.message for problem in parse_log(content).problems
