@@ -65,7 +65,18 @@ def _migrate_0_to_1(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_concepts_path ON concepts(path);")
 
 
-MIGRATIONS: Final[tuple[Callable[[sqlite3.Connection], None], ...]] = (_migrate_0_to_1,)
+def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
+    """Store link titles and force old link rows to be resolved again."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(links);")}
+    if "title" not in columns:
+        conn.execute("ALTER TABLE links ADD COLUMN title TEXT;")
+        conn.execute("UPDATE concepts SET links_resolved = 0 WHERE links_resolved = 1;")
+
+
+MIGRATIONS: Final[tuple[Callable[[sqlite3.Connection], None], ...]] = (
+    _migrate_0_to_1,
+    _migrate_1_to_2,
+)
 
 CURRENT_SCHEMA_VERSION: Final[int] = len(MIGRATIONS)
 

@@ -30,7 +30,9 @@ from okf_core.paths import concept_id_to_path, path_to_concept_id
 _DATE_FORM = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MALFORMED_DATE_HEADING_PREFIX = "skipped malformed date heading"
 _LOG_HAS_FRONTMATTER = "log.md has no frontmatter"
-_LOG_KEY_LINE = re.compile(r"^[A-Za-z_][\w-]*\s*:")
+_LOG_KEY_LINE = re.compile(r"^[A-Za-z_][\w.-]*:")
+_LOG_UNTERMINATED_KEY_LINE = re.compile(r"^[A-Za-z_][\w-]*\s*:")
+_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 _SETEXT_H1_UNDERLINE = re.compile(r"=+")
 
 
@@ -177,6 +179,9 @@ def parse_log(content: str) -> ParsedLog:
     merged into ``.title``, however many date headings, valid or malformed,
     intervene.
 
+    A leading thematic break before a heading is not frontmatter unless
+    a key-shaped line appears before the next ``---``.
+
     Each ``## YYYY-MM-DD`` heading starts a date section; headings that are
     not valid ISO 8601 ``YYYY-MM-DD`` calendar dates are reported as
     ``LogParseProblem`` objects and that section's entries are skipped
@@ -230,25 +235,29 @@ def parse_log(content: str) -> ParsedLog:
 def _log_frontmatter_problem(content: str) -> LogParseProblem | None:
     """OKF v0.3 §9: ``log.md`` has no frontmatter.
 
-    A frontmatter block is an opening ``---`` line and a later closing
-    ``---`` line. A single leading ``---`` is a Markdown thematic break.
+    A leading ``---`` followed by a heading is a Markdown thematic break
+    unless a key-shaped line appears before the next ``---``.
     """
 
     lines = content.splitlines()
     if not lines or lines[0] != "---":
         return None
-    if "---" in lines[1:]:
+    try:
+        closer = lines.index("---", 1)
+    except ValueError:
+        closer = None
+    if closer is not None and any(
+        _LOG_KEY_LINE.match(line) for line in lines[1:closer]
+    ):
         return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
-    # Key lines before the first heading, and no closer, are unterminated
-    # frontmatter. A thematic break is ``---`` then a heading.
     for index, line in enumerate(lines[1:], start=1):
         if not line.strip():
             continue
-        if line.startswith("#") or _next_nonempty_is_setext_h1(lines, index):
+        if _ATX_HEADING.match(line) or _next_nonempty_is_setext_h1(lines, index):
             return None
-        if _LOG_KEY_LINE.match(line):
+        if closer is not None or _LOG_UNTERMINATED_KEY_LINE.match(line):
             return LogParseProblem(date=None, line=1, message=_LOG_HAS_FRONTMATTER)
-        return None
+        break
     return None
 
 

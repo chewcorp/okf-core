@@ -164,7 +164,7 @@ def test_search_no_refresh_with_no_index_succeeds_without_creating_one(
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             )
         }
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     assert "concepts" in tables
     assert "concept_fts" not in tables
 

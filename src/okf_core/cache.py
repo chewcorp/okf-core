@@ -129,10 +129,16 @@ class SqliteCachePlugin:
         for link in links:
             conn.execute(
                 """
-                INSERT INTO links (source_concept_id, target_concept_id, text, target)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO links (source_concept_id, target_concept_id, text, target, title)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (source_concept_id, link.target_concept_id, link.text, link.target),
+                (
+                    source_concept_id,
+                    link.target_concept_id,
+                    link.text,
+                    link.target,
+                    link.title,
+                ),
             )
         conn.execute(
             "UPDATE concepts SET links_resolved = 1 WHERE concept_id = ?",
@@ -382,14 +388,14 @@ class SqliteCachePlugin:
                 return None
 
             cursor.execute(
-                "SELECT target_concept_id, text, target FROM links WHERE source_concept_id = ?",
+                "SELECT text, target, title FROM links WHERE source_concept_id = ?",
                 (entry.concept_id,),
             )
             rows = cursor.fetchall()
 
             links = []
             okf_version = self._cached_declared_version(bundle)
-            for _stored_concept_id, text, target in rows:
+            for text, target, title in rows:
                 parsed = urlsplit(target)
                 # Mirror graph.py's _resolve_concept_link decoding exactly,
                 # including per-segment decoding, so a cached target_path
@@ -433,6 +439,7 @@ class SqliteCachePlugin:
                         target=target,
                         target_path=target_path,
                         target_concept_id=resolved_id,
+                        title=title,
                     )
                 )
             return links

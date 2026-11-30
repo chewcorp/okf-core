@@ -220,6 +220,8 @@ Findings also include an index freshness check: for every concept-bearing direct
 
 Findings also include a log conformance check (OKF v0.3 §9). An existing `log.md` at any hierarchy level is checked only if its path matches the bundle's include globs and is not excluded. `log.md` has no frontmatter. Date headings must be valid ISO 8601 `YYYY-MM-DD` calendar dates, and date-grouped sections must be newest first. Frontmatter, a heading that is not that form, a later section that is not strictly older than the previous one (including duplicate dates), and an in-scope `log.md` that cannot be read are `severity="error"` findings keyed at the `log.md` path. Unlike index drift, these errors affect the exit code.
 
+A leading `---` before a log heading is a thematic break, not frontmatter, unless a key-shaped line appears before the next `---`.
+
 Use `--quiet` or `-q` to suppress validation findings (on stdout) and the validation summary (on stderr), leaving the exit code as the sole signal for validation success/failure. Note that configuration/load errors (which exit with code `2`) are still printed to stderr.
 
 ### `okf list-concepts`
@@ -475,7 +477,7 @@ Brings a bundle's SQLite cache database (`<okf_cache_dir>/okf-cache.db`) to the 
 okf migrate-db [--config PATH] [--bundle NAME] [--dry-run]
 ```
 
-The cache schema is versioned through SQLite's `PRAGMA user_version`; this release's schema version is `1`. Ordinary commands never change the schema of an existing cache file. When the file was written by an older `okf-core` -- every release from 0.4.0 through 0.5.1 wrote the cache without a version stamp -- `scan`, `list-concepts`, `graph`, and `context` run without the cache and report it under `cache_problems`, while `search` and `unlinked-mentions` exit `2` with `cache schema version 0 requires migration to 1; run okf migrate-db`. A cache file that does not exist yet (or exists but holds none of the cache's tables) is created at the current version by whichever command first needs it, so `migrate-db` is only needed after upgrading `okf-core` across a schema change.
+The cache schema is versioned through SQLite's `PRAGMA user_version`; this release's schema version is `2`. Version 2 stores Markdown link titles; migration marks cached links for refresh on the next graph build. Ordinary commands never change the schema of an existing cache file. When the file was written by an older `okf-core` -- every release from 0.4.0 through 0.5.1 wrote the cache without a version stamp -- `scan`, `list-concepts`, `graph`, and `context` run without the cache and report it under `cache_problems`, while `search` and `unlinked-mentions` exit `2` with a message such as `cache schema version 1 requires migration to 2; run okf migrate-db`. A cache file that does not exist yet (or exists but holds none of the cache's tables) is created at the current version by whichever command first needs it, so `migrate-db` is only needed after upgrading `okf-core` across a schema change.
 
 `migrate-db` applies each pending version step inside one write transaction and then stamps `user_version`. It never scans the bundle or runs hooks, and it is idempotent: a second run reports `changed: false` and writes nothing. `--dry-run` reports what would happen without writing anything, and does not create a missing file either.
 
@@ -799,7 +801,7 @@ bundle = config.bundles["docs"]
 status = inspect_cache(bundle)
 if status.state is CacheSchemaState.OUTDATED:
     result = migrate_cache(bundle)
-    # result.applied_versions — the version stamps written, e.g. (1,)
+    # result.applied_versions — the version stamps written, e.g. (2,)
     # result.changed         — False on a second run: migration is idempotent
 ```
 

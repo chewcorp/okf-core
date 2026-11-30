@@ -34,7 +34,7 @@ from okf_core.cache import SqliteCachePlugin
 from okf_core.cache_db import CURRENT_SCHEMA_VERSION, cache_db_path
 from okf_core.hooks import get_hook_manager
 
-MIGRATE_SENTENCE = "cache schema version 0 requires migration to 1; run okf migrate-db"
+MIGRATE_SENTENCE = "cache schema version 0 requires migration to 2; run okf migrate-db"
 
 
 def _bundle(tmp_path: Path, cache_dir: Path | None) -> BundleConfig:
@@ -177,6 +177,7 @@ def _assert_current_shape(path: Path) -> None:
     assert {"concepts", "links"} <= _tables(path)
     assert "concept_fts" not in _tables(path)
     assert "ctime_ns" in _columns(path, "concepts")
+    assert "title" in _columns(path, "links")
     assert {"idx_links_source", "idx_concepts_path"} <= _indexes(path)
 
 
@@ -188,8 +189,12 @@ def _assert_current_shape(path: Path) -> None:
         (_write_unrelated_table, CacheSchemaState.UNINITIALIZED, 0),
         (_write_fts_only_cache, CacheSchemaState.OUTDATED, 0),
         (_write_legacy_cache, CacheSchemaState.OUTDATED, 0),
-        (_write_current_cache, CacheSchemaState.CURRENT, 1),
-        (_write_newer_cache, CacheSchemaState.UNSUPPORTED_NEWER, 2),
+        (_write_current_cache, CacheSchemaState.CURRENT, CURRENT_SCHEMA_VERSION),
+        (
+            _write_newer_cache,
+            CacheSchemaState.UNSUPPORTED_NEWER,
+            CURRENT_SCHEMA_VERSION + 1,
+        ),
     ],
     ids=[
         "absent",
@@ -575,7 +580,7 @@ def test_migrate_cache_upgrades_legacy_file_and_keeps_rows(tmp_path: Path) -> No
 
     assert result.changed is True
     assert result.initialized is False
-    assert result.applied_versions == (1,)
+    assert result.applied_versions == (1, 2)
     assert result.status.state is CacheSchemaState.OUTDATED
     _assert_current_shape(path)
     with sqlite3.connect(path) as conn:
@@ -585,13 +590,34 @@ def test_migrate_cache_upgrades_legacy_file_and_keeps_rows(tmp_path: Path) -> No
     assert open_cache(bundle) == CacheDatabase(path=path)
 
 
+def test_migrate_cache_invalidates_v1_resolved_links(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path, tmp_path / "cache")
+    path = _write_legacy_cache(bundle)
+    with sqlite3.connect(path) as conn:
+        cache_db.MIGRATIONS[0](conn)
+        conn.execute("PRAGMA user_version = 1;")
+        conn.execute("UPDATE concepts SET links_resolved = 1, pagerank = 0.5;")
+        conn.execute(
+            "INSERT INTO links (source_concept_id, text, target) VALUES ('a', 'b', 'b.md');"
+        )
+
+    result = migrate_cache(bundle)
+
+    assert result.applied_versions == (2,)
+    _assert_current_shape(path)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute(
+            "SELECT links_resolved, pagerank FROM concepts;"
+        ).fetchall() == [(0, 0.5)]
+
+
 def test_migrate_cache_upgrades_fts_only_file_and_keeps_fts(tmp_path: Path) -> None:
     bundle = _bundle(tmp_path, tmp_path / "cache")
     path = _write_fts_only_cache(bundle)
 
     result = migrate_cache(bundle)
 
-    assert result.applied_versions == (1,)
+    assert result.applied_versions == (1, 2)
     assert _user_version(path) == CURRENT_SCHEMA_VERSION
     assert {"concepts", "links", "concept_fts"} <= _tables(path)
     assert {"idx_links_source", "idx_concepts_path"} <= _indexes(path)
@@ -678,7 +704,7 @@ def test_migrate_cache_rollback_leaves_legacy_file_openable_by_migrate_again(
         conn.execute("DROP VIEW concepts;")
     result = migrate_cache(bundle)
 
-    assert result.applied_versions == (1,)
+    assert result.applied_versions == (1, 2)
     _assert_current_shape(path)
 
 
