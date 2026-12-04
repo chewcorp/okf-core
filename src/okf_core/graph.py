@@ -626,8 +626,8 @@ def _extract_markdown_prose(markdown: str) -> str:
 
 
 # English function words. A token in this set is not a candidate and breaks
-# the n-gram window, so phrases do not bridge "of" / "the". Closed on purpose:
-# no extra dependency, and the report must not change because one upgraded.
+# the n-gram window, so phrases do not bridge "of" / "the". Closed on purpose,
+# with no extra dependency, so an upgrade elsewhere cannot change the report.
 # Accepted with this condition: if the list adds friction or fragility, cut it
 # for a more robust solution.
 _CANDIDATE_STOPWORDS = frozenset(
