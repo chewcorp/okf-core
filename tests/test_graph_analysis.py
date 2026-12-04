@@ -707,6 +707,19 @@ def test_displayed_link_text_stays_eligible_prose(tmp_path: Path) -> None:
     assert "graph centrality" in phrases
 
 
+@pytest.mark.parametrize("mark", [".", "!", "?"])
+def test_phrase_does_not_cross_a_sentence_boundary(tmp_path: Path, mark: str) -> None:
+    root = tmp_path / "docs"
+    body = f"The graph{mark} Centrality appears here.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+    assert "centrality appears" in phrases
+
+
 def test_stopword_breaks_a_phrase(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     body = "The graph of centrality appears.\n"

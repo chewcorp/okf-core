@@ -842,6 +842,7 @@ _CANDIDATE_STOPWORDS = frozenset(
     )
 )
 _CANDIDATE_TOKEN_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]+")
 _CANDIDATE_EXAMPLE_LIMIT = 5
 _ALIAS_FIELDS = ("alias", "aliases")
 
@@ -859,9 +860,11 @@ def find_candidate_concepts(
     (default 3). Code blocks, inline code, image destinations, and Markdown
     link destinations are excluded by the same prose extraction as
     :func:`find_unlinked_mentions`; frontmatter is not prose. English function
-    words are dropped and break a phrase. A phrase that case-insensitively
-    equals an existing concept title, or an ``alias`` / ``aliases`` string, is
-    dropped; function words are removed from that title or alias first, so
+    words are dropped and break a phrase. ``.``, ``!``, and ``?`` also break a
+    phrase, so words on either side of a sentence are not joined. A phrase
+    that case-insensitively equals an existing concept title, or an ``alias``
+    / ``aliases`` string, is dropped; function words are removed from that
+    title or alias first, so
     ``The Graph Centrality`` suppresses ``graph centrality`` and leaves the
     separate words ``graph`` and ``centrality``. A phrase is reported only
     when it occurs in at least ``min_concepts`` concepts.
@@ -1023,9 +1026,10 @@ def _count_phrase_occurrences(
 
 def _phrase_counts(prose: str, max_ngram: int) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for segment in _content_segments(_prose_tokens(prose)):
-        for phrase in _segment_phrases(segment, max_ngram):
-            counts[phrase] = counts.get(phrase, 0) + 1
+    for sentence in _SENTENCE_BOUNDARY_RE.split(prose):
+        for segment in _content_segments(_prose_tokens(sentence)):
+            for phrase in _segment_phrases(segment, max_ngram):
+                counts[phrase] = counts.get(phrase, 0) + 1
     return counts
 
 
