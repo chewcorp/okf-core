@@ -720,6 +720,103 @@ def test_phrase_does_not_cross_a_sentence_boundary(tmp_path: Path, mark: str) ->
     assert "centrality appears" in phrases
 
 
+def test_heading_does_not_join_the_following_paragraph(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "## Latency\n\nBudget allocation stays local.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "latency budget" not in phrases
+    assert "budget allocation" in phrases
+
+
+def test_soft_wrapped_phrase_stays_together(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "Graph\ncentrality appears here.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" in phrases
+
+
+def test_inline_code_breaks_the_surrounding_phrase(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "Graph `hidden` centrality appears here.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+    assert "centrality appears" in phrases
+
+
+def test_decomposed_accent_matches_the_composed_title(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_note(
+        root / "a.md",
+        title="Alpha",
+        body="Cafe\u0301 centrality appears here.\n",
+    )
+    _write_note(
+        root / "b.md",
+        title="Beta",
+        body="Cafe\u0301 centrality appears here.\n",
+    )
+    _write_note(
+        root / "c.md",
+        title="Gamma",
+        body="Cafe\u0301 centrality appears here.\n",
+    )
+    _write_note(
+        root / "defined.md",
+        title="Caf\u00e9 Centrality",
+        body="Already written up.\n",
+    )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "caf\u00e9 centrality" not in phrases
+    assert "appears" in phrases
+
+
+def test_devanagari_word_stays_one_token(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "\u0928\u092e\u0938\u094d\u0924\u0947 appears here.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "\u0928\u092e\u0938\u094d\u0924\u0947" in phrases
+    assert "\u0928\u092e\u0938" not in phrases
+
+
+def test_unstatable_link_target_does_not_abort_discovery(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    long_name = ("\u65e5" * 86) + ".md"
+    try:
+        (root / long_name).exists()
+    except OSError:
+        pass
+    else:
+        pytest.skip("this filesystem accepts the oversized filename")
+    _write_note(
+        root / "linked.md",
+        title="Linked",
+        body=f"See the [notes]({long_name}) today.\n",
+    )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" in phrases
+
+
 def test_stopword_breaks_a_phrase(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     body = "The graph of centrality appears.\n"

@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import os
 import re
+import unicodedata
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -841,8 +842,8 @@ _CANDIDATE_STOPWORDS = frozenset(
         "without",
     )
 )
-_CANDIDATE_TOKEN_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 _SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]+")
+_MARK_CATEGORIES = frozenset({"Mn", "Mc"})
 _CANDIDATE_EXAMPLE_LIMIT = 5
 _ALIAS_FIELDS = ("alias", "aliases")
 
@@ -858,10 +859,15 @@ def find_candidate_concepts(
 
     Visible body prose is tokenised into phrases of 1 to ``max_ngram`` words
     (default 3). Code blocks, inline code, image destinations, and Markdown
-    link destinations are excluded by the same prose extraction as
-    :func:`find_unlinked_mentions`; frontmatter is not prose. English function
+    link destinations are excluded, as in :func:`find_unlinked_mentions`;
+    frontmatter is not prose. English function
     words are dropped and break a phrase. ``.``, ``!``, and ``?`` also break a
-    phrase, so words on either side of a sentence are not joined. A phrase
+    phrase, so words on either side of a sentence are not joined. A heading,
+    paragraph, list item, hard line break, inline code span, or image starts
+    a new phrase, while a soft wrap inside a paragraph does not. Words are
+    compared in Unicode NFC, and combining marks stay with the word they
+    follow. Link destinations are not resolved, so a destination the
+    filesystem cannot stat does not abort the report. A phrase
     that case-insensitively equals an existing concept title, or an ``alias``
     / ``aliases`` string, is dropped; function words are removed from that
     title or alias first, so
@@ -889,16 +895,16 @@ def find_candidate_concepts(
     problems = [_listing_problem_as_graph_problem(item) for item in listing.problems]
     excluded, alias_problems = _excluded_phrases(listing.concepts)
     problems.extend(alias_problems)
-    all_concepts = {
-        concept.concept_id: (concept.path, concept.title or "")
-        for concept in listing.concepts
-    }
-    _linked_pairs, prose_bodies, collect_problems = _collect_linked_pairs_and_prose(
-        bundle, all_concepts
-    )
-    problems.extend(collect_problems)
+    # Prose comes from the scan's parsed bodies. Resolving link destinations
+    # is only needed to know which mentions are already linked, and a
+    # destination the filesystem cannot stat would abort this read-only report.
     counts = _count_phrase_occurrences(
-        prose_bodies, max_ngram=max_ngram, excluded=excluded
+        {
+            concept.concept_id: _markdown_prose_segments(concept.content or "")
+            for concept in listing.concepts
+        },
+        max_ngram=max_ngram,
+        excluded=excluded,
     )
     return CandidateConceptsResult(
         candidates=_ranked_candidates(counts, min_concepts=min_concepts, limit=limit),
@@ -934,7 +940,10 @@ def _candidate_listing(bundle: BundleConfig) -> Any:
     """
     from okf_core.listing import list_concepts
 
-    return list_concepts(bundle.model_copy(update={"okf_cache_dir": None}))
+    return list_concepts(
+        bundle.model_copy(update={"okf_cache_dir": None}),
+        with_content=True,
+    )
 
 
 def _excluded_phrases(
@@ -1008,15 +1017,15 @@ def _title_phrase(text: str) -> str | None:
 
 
 def _count_phrase_occurrences(
-    prose_bodies: Mapping[str, tuple[str, str]],
+    segments_by_concept: Mapping[str, Sequence[str]],
     *,
     max_ngram: int,
     excluded: set[str],
 ) -> dict[str, tuple[int, tuple[str, ...]]]:
     totals: dict[str, int] = {}
     concept_ids: dict[str, list[str]] = {}
-    for concept_id, (_rel_path, prose) in sorted(prose_bodies.items()):
-        for phrase, count in _phrase_counts(prose, max_ngram).items():
+    for concept_id, segments in sorted(segments_by_concept.items()):
+        for phrase, count in _phrase_counts(segments, max_ngram).items():
             if phrase in excluded:
                 continue
             totals[phrase] = totals.get(phrase, 0) + count
@@ -1024,18 +1033,72 @@ def _count_phrase_occurrences(
     return {phrase: (totals[phrase], tuple(concept_ids[phrase])) for phrase in totals}
 
 
-def _phrase_counts(prose: str, max_ngram: int) -> dict[str, int]:
+def _markdown_prose_segments(markdown: str) -> tuple[str, ...]:
+    """Return visible prose segments that a phrase must not cross.
+
+    Each Markdown inline block is its own segment. Inside a block, a soft
+    wrap stays in the segment; a hard break, inline code span, or image
+    starts another one. Link text stays, and link destinations are ignored.
+    """
+    segments: list[str] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        text = "".join(current).strip()
+        current.clear()
+        if text:
+            segments.append(text)
+
+    for token in _MARKDOWN.parse(markdown):
+        if token.type != "inline" or token.children is None:
+            continue
+        for child in token.children:
+            if child.type == "text":
+                current.append(child.content)
+            elif child.type == "softbreak":
+                current.append(" ")
+            elif child.type in {"hardbreak", "code_inline", "image"}:
+                flush()
+        flush()
+    return tuple(segments)
+
+
+def _phrase_counts(segments: Sequence[str], max_ngram: int) -> dict[str, int]:
     counts: dict[str, int] = {}
-    for sentence in _SENTENCE_BOUNDARY_RE.split(prose):
-        for segment in _content_segments(_prose_tokens(sentence)):
-            for phrase in _segment_phrases(segment, max_ngram):
-                counts[phrase] = counts.get(phrase, 0) + 1
+    for segment in segments:
+        for sentence in _SENTENCE_BOUNDARY_RE.split(segment):
+            for piece in _content_segments(_prose_tokens(sentence)):
+                for phrase in _segment_phrases(piece, max_ngram):
+                    counts[phrase] = counts.get(phrase, 0) + 1
     return counts
 
 
 def _prose_tokens(text: str) -> list[str]:
-    folded = text.casefold().replace("\u2019", "'").replace("\u2018", "'")
-    return _CANDIDATE_TOKEN_RE.findall(folded)
+    folded = unicodedata.normalize(
+        "NFC",
+        text.casefold().replace("\u2019", "'").replace("\u2018", "'"),
+    )
+    tokens: list[str] = []
+    current: list[str] = []
+    for char in folded:
+        if _continues_token(char, continuing=bool(current)):
+            current.append(char)
+            continue
+        if current:
+            tokens.append("".join(current))
+            current = []
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _continues_token(char: str, *, continuing: bool) -> bool:
+    if char == "'" and continuing:
+        return True
+    category = unicodedata.category(char)
+    if category.startswith(("L", "N")):
+        return True
+    return continuing and category in _MARK_CATEGORIES
 
 
 def _content_segments(tokens: Sequence[str]) -> list[list[str]]:
