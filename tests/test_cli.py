@@ -1180,6 +1180,149 @@ def test_unlinked_mentions_help_documents_apply_options() -> None:
 
 
 # ---------------------------------------------------------------------------
+# okf candidate-concepts
+# ---------------------------------------------------------------------------
+
+_CANDIDATE_GOLDEN = (
+    Path(__file__).resolve().parent
+    / "goldens"
+    / "candidate_concepts"
+    / "recurring.json"
+)
+
+
+def _write_candidate_concepts_bundle(tmp_path: Path) -> Path:
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f'[bundles.default]\nbundle_root = "{tmp_path.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    bodies = (
+        "The graph centrality appears here.\n",
+        "THE GRAPH CENTRALITY appears here.\n",
+        "the graph centrality appears here.\n",
+    )
+    for name, title, body in zip(
+        ("a", "b", "c"), ("Alpha", "Beta", "Gamma"), bodies, strict=True
+    ):
+        (tmp_path / f"{name}.md").write_text(
+            f"---\ntype: concept\ntitle: {title}\n---\n{body}",
+            encoding="utf-8",
+        )
+    return config_path
+
+
+def test_candidate_concepts_json_matches_golden(tmp_path: Path) -> None:
+    config_path = _write_candidate_concepts_bundle(tmp_path)
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    result = _runner().invoke(
+        cli,
+        ["candidate-concepts", "--config", str(config_path), "--json"],
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout == _CANDIDATE_GOLDEN.read_text(encoding="utf-8")
+    assert "Found 6 candidate concept(s)" in result.stderr
+    after = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    assert after == before
+
+
+def test_candidate_concepts_text_mode_lists_the_phrase(tmp_path: Path) -> None:
+    config_path = _write_candidate_concepts_bundle(tmp_path)
+
+    result = _runner().invoke(cli, ["candidate-concepts", "--config", str(config_path)])
+
+    assert result.exit_code == 0
+    assert "graph centrality  3 concepts  3 mentions  a, b, c" in result.stdout
+    assert not result.stdout.lstrip().startswith("{")
+
+
+def test_candidate_concepts_limit_and_min_concepts_flags(tmp_path: Path) -> None:
+    config_path = _write_candidate_concepts_bundle(tmp_path)
+
+    limited = _runner().invoke(
+        cli,
+        ["candidate-concepts", "--config", str(config_path), "--limit", "1", "--json"],
+    )
+    hidden = _runner().invoke(
+        cli,
+        [
+            "candidate-concepts",
+            "--config",
+            str(config_path),
+            "--min-concepts",
+            "4",
+            "--json",
+        ],
+    )
+
+    assert limited.exit_code == 0
+    assert [row["phrase"] for row in json.loads(limited.stdout)["candidates"]] == [
+        "appears"
+    ]
+    assert hidden.exit_code == 0
+    assert json.loads(hidden.stdout)["candidates"] == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "message"),
+    [("--min-concepts", "0", "min_concepts"), ("--limit", "-1", "limit")],
+)
+def test_candidate_concepts_rejects_out_of_range_bounds(
+    tmp_path: Path, flag: str, value: str, message: str
+) -> None:
+    config_path = _write_candidate_concepts_bundle(tmp_path)
+
+    result = _runner().invoke(
+        cli,
+        ["candidate-concepts", "--config", str(config_path), flag, value],
+    )
+
+    assert result.exit_code == 2
+    assert message in result.stderr
+
+
+def test_candidate_concepts_text_mode_reports_read_problems(tmp_path: Path) -> None:
+    config_path = _write_candidate_concepts_bundle(tmp_path)
+    (tmp_path / "bad.md").write_bytes(b"\xff\xfe not utf-8")
+
+    result = _runner().invoke(cli, ["candidate-concepts", "--config", str(config_path)])
+
+    assert result.exit_code == 0
+    assert "utf-8" in result.stderr
+    assert "graph centrality  3 concepts  3 mentions  a, b, c" in result.stdout
+
+
+def test_candidate_concepts_help_documents_flags() -> None:
+    result = _runner().invoke(cli, ["candidate-concepts", "--help"])
+
+    assert result.exit_code == 0
+    assert "--min-concepts" in result.stdout
+    assert "--limit" in result.stdout
+    assert "--json" in result.stdout
+    assert "--bundle" in result.stdout
+
+
+def test_candidate_concepts_unknown_bundle_exits_2(tmp_path: Path) -> None:
+    config_path = _write_candidate_concepts_bundle(tmp_path)
+
+    result = _runner().invoke(
+        cli,
+        [
+            "candidate-concepts",
+            "--config",
+            str(config_path),
+            "--bundle",
+            "missing",
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "missing" in result.stderr
+
+
+# ---------------------------------------------------------------------------
 # okf context
 # ---------------------------------------------------------------------------
 
@@ -4828,6 +4971,7 @@ def test_cli_orient_prints_guidance() -> None:
     assert "okf list-concepts" in result.stdout
     assert "okf --help" in result.stdout
     assert "okf unlinked-mentions --help" in result.stdout
+    assert "okf candidate-concepts --help" in result.stdout
     assert "--bundle" in result.stdout
     assert "--output" in result.stdout
     assert "--json" in result.stdout

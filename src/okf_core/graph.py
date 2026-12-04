@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
+import re
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -145,6 +146,32 @@ class UnlinkedMentionsResult:
     """Result of :func:`find_unlinked_mentions`."""
 
     suggestions: tuple[LinkSuggestion, ...]
+    problems: tuple[GraphProblem, ...]
+
+
+class CandidateConceptsError(Exception):
+    """Invalid arguments to :func:`find_candidate_concepts`."""
+
+
+@dataclass(frozen=True)
+class CandidateConcept:
+    """A recurring phrase that is not yet a concept title or alias."""
+
+    phrase: str
+    concept_count: int
+    total_count: int
+    example_concept_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CandidateConceptsResult:
+    """Result of :func:`find_candidate_concepts`.
+
+    ``problems`` uses the same :class:`GraphProblem` records as
+    :class:`UnlinkedMentionsResult`.
+    """
+
+    candidates: tuple[CandidateConcept, ...]
     problems: tuple[GraphProblem, ...]
 
 
@@ -595,6 +622,454 @@ def _extract_markdown_prose(markdown: str) -> str:
                 parts.append("\n")
         parts.append("\n")
     return "".join(parts)
+
+
+# English function words. A token in this set is not a candidate and breaks
+# the n-gram window, so phrases do not bridge "of" / "the". Not configurable:
+# candidate discovery stays deterministic and free of extra dependencies.
+_CANDIDATE_STOPWORDS = frozenset(
+    (
+        "a",
+        "about",
+        "above",
+        "after",
+        "again",
+        "against",
+        "all",
+        "am",
+        "an",
+        "and",
+        "any",
+        "are",
+        "aren't",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "can't",
+        "could",
+        "couldn't",
+        "did",
+        "didn't",
+        "do",
+        "does",
+        "doesn't",
+        "doing",
+        "don't",
+        "down",
+        "during",
+        "each",
+        "few",
+        "for",
+        "from",
+        "further",
+        "had",
+        "has",
+        "have",
+        "having",
+        "he",
+        "her",
+        "here",
+        "here's",
+        "hers",
+        "herself",
+        "him",
+        "himself",
+        "his",
+        "how",
+        "i",
+        "i'd",
+        "i'll",
+        "i'm",
+        "i've",
+        "if",
+        "in",
+        "instead",
+        "into",
+        "is",
+        "isn't",
+        "it",
+        "it's",
+        "its",
+        "itself",
+        "just",
+        "let's",
+        "me",
+        "more",
+        "most",
+        "my",
+        "myself",
+        "no",
+        "nor",
+        "not",
+        "now",
+        "of",
+        "off",
+        "on",
+        "once",
+        "only",
+        "or",
+        "other",
+        "our",
+        "ours",
+        "ourselves",
+        "out",
+        "over",
+        "own",
+        "same",
+        "she",
+        "should",
+        "shouldn't",
+        "so",
+        "some",
+        "such",
+        "than",
+        "that",
+        "that's",
+        "the",
+        "their",
+        "theirs",
+        "them",
+        "themselves",
+        "then",
+        "there",
+        "there's",
+        "these",
+        "they",
+        "they're",
+        "this",
+        "those",
+        "through",
+        "to",
+        "too",
+        "under",
+        "until",
+        "up",
+        "very",
+        "was",
+        "wasn't",
+        "we",
+        "we're",
+        "were",
+        "weren't",
+        "what",
+        "what's",
+        "when",
+        "where",
+        "which",
+        "while",
+        "who",
+        "whom",
+        "why",
+        "will",
+        "with",
+        "won't",
+        "would",
+        "wouldn't",
+        "you",
+        "you're",
+        "your",
+        "yours",
+        "yourself",
+        "yourselves",
+        "across",
+        "already",
+        "also",
+        "although",
+        "always",
+        "among",
+        "amongst",
+        "another",
+        "actually",
+        "anyone",
+        "anything",
+        "anywhere",
+        "enough",
+        "even",
+        "every",
+        "everyone",
+        "everything",
+        "everywhere",
+        "first",
+        "following",
+        "however",
+        "last",
+        "least",
+        "less",
+        "like",
+        "made",
+        "make",
+        "many",
+        "may",
+        "might",
+        "much",
+        "must",
+        "never",
+        "new",
+        "next",
+        "nobody",
+        "nothing",
+        "often",
+        "one",
+        "per",
+        "rather",
+        "see",
+        "several",
+        "someone",
+        "something",
+        "sometimes",
+        "somewhere",
+        "still",
+        "though",
+        "two",
+        "use",
+        "used",
+        "using",
+        "via",
+        "well",
+        "whether",
+        "within",
+        "without",
+    )
+)
+_CANDIDATE_TOKEN_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
+_CANDIDATE_EXAMPLE_LIMIT = 5
+_ALIAS_FIELDS = ("alias", "aliases")
+
+
+def find_candidate_concepts(
+    bundle: BundleConfig,
+    *,
+    min_concepts: int = 3,
+    max_ngram: int = 3,
+    limit: int = 50,
+) -> CandidateConceptsResult:
+    """Return recurring prose phrases that are not yet concept titles or aliases.
+
+    Visible body prose is tokenised into phrases of 1 to ``max_ngram`` words
+    (default 3). Code blocks, inline code, image destinations, and Markdown
+    link destinations are excluded by the same prose extraction as
+    :func:`find_unlinked_mentions`; frontmatter is not prose. English function
+    words are dropped and break a phrase. A phrase that case-insensitively
+    equals an existing concept title, or an ``alias`` / ``aliases`` string, is
+    dropped. A phrase is reported only when it occurs in at least
+    ``min_concepts`` concepts.
+
+    Each candidate carries the phrase, the number of distinct concepts that
+    use it, the total number of occurrences, and up to five example concept
+    ids in ascending id order. Candidates are ordered by concept count
+    descending, then total count descending, then phrase ascending, and cut
+    to ``limit``. Non-fatal read, parse, and alias-shape failures are
+    collected on ``problems`` and do not drop the other concepts.
+
+    The scan does not open or create the bundle cache and does not write
+    concept files. Invalid arguments raise :class:`CandidateConceptsError`.
+    """
+    if not isinstance(bundle, BundleConfig):
+        raise CandidateConceptsError("bundle must be a BundleConfig")
+    min_concepts = _require_candidate_int("min_concepts", min_concepts, minimum=1)
+    max_ngram = _require_candidate_int("max_ngram", max_ngram, minimum=1)
+    limit = _require_candidate_int("limit", limit, minimum=0)
+
+    listing = _candidate_listing(bundle)
+    problems = [_listing_problem_as_graph_problem(item) for item in listing.problems]
+    excluded, alias_problems = _excluded_phrases(listing.concepts)
+    problems.extend(alias_problems)
+    all_concepts = {
+        concept.concept_id: (concept.path, concept.title or "")
+        for concept in listing.concepts
+    }
+    _linked_pairs, prose_bodies, collect_problems = _collect_linked_pairs_and_prose(
+        bundle, all_concepts
+    )
+    problems.extend(collect_problems)
+    counts = _count_phrase_occurrences(
+        prose_bodies, max_ngram=max_ngram, excluded=excluded
+    )
+    return CandidateConceptsResult(
+        candidates=_ranked_candidates(counts, min_concepts=min_concepts, limit=limit),
+        problems=tuple(
+            sorted(
+                problems,
+                key=lambda problem: (
+                    str(problem.path),
+                    problem.kind,
+                    problem.concept_id,
+                ),
+            )
+        ),
+    )
+
+
+def _require_candidate_int(name: str, value: object, *, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CandidateConceptsError(f"{name} must be an int")
+    if value < minimum:
+        raise CandidateConceptsError(
+            f"{name} must be greater than or equal to {minimum}"
+        )
+    return value
+
+
+def _candidate_listing(bundle: BundleConfig) -> Any:
+    """List concepts without opening the SQLite cache.
+
+    ``list_concepts`` is imported here because ``listing`` already imports
+    this module. Clearing ``okf_cache_dir`` on the copy keeps discovery from
+    creating a cache file when the real bundle has one configured.
+    """
+    from okf_core.listing import list_concepts
+
+    return list_concepts(bundle.model_copy(update={"okf_cache_dir": None}))
+
+
+def _excluded_phrases(
+    concepts: Sequence[Any],
+) -> tuple[set[str], list[GraphProblem]]:
+    excluded: set[str] = set()
+    problems: list[GraphProblem] = []
+    for concept in concepts:
+        if concept.title:
+            phrase = _title_phrase(concept.title)
+            if phrase is not None:
+                excluded.add(phrase)
+        _collect_alias_phrases(concept, excluded, problems)
+    return excluded, problems
+
+
+def _collect_alias_phrases(
+    concept: Any, excluded: set[str], problems: list[GraphProblem]
+) -> None:
+    frontmatter = concept.frontmatter
+    for field_name in _ALIAS_FIELDS:
+        if field_name not in frontmatter:
+            continue
+        texts = _alias_texts(frontmatter[field_name])
+        if texts is None:
+            problems.append(
+                GraphProblem(
+                    concept_id=concept.concept_id,
+                    path=concept.path,
+                    kind="invalid-alias",
+                    message=(
+                        f"Frontmatter field {field_name!r} must be a string "
+                        "or a list of strings"
+                    ),
+                )
+            )
+            continue
+        for text in texts:
+            phrase = _title_phrase(text)
+            if phrase is not None:
+                excluded.add(phrase)
+
+
+def _alias_texts(value: object) -> list[str] | None:
+    """Return alias strings, or None when the frontmatter shape is unusable.
+
+    Scan freezes YAML lists to tuples, so both shapes are accepted.
+    """
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)) and all(
+        isinstance(item, str) for item in value
+    ):
+        return list(value)
+    return None
+
+
+def _title_phrase(text: str) -> str | None:
+    tokens = _prose_tokens(text)
+    if not tokens:
+        return None
+    return " ".join(tokens)
+
+
+def _count_phrase_occurrences(
+    prose_bodies: Mapping[str, tuple[str, str]],
+    *,
+    max_ngram: int,
+    excluded: set[str],
+) -> dict[str, tuple[int, tuple[str, ...]]]:
+    totals: dict[str, int] = {}
+    concept_ids: dict[str, list[str]] = {}
+    for concept_id, (_rel_path, prose) in sorted(prose_bodies.items()):
+        for phrase, count in _phrase_counts(prose, max_ngram).items():
+            if phrase in excluded:
+                continue
+            totals[phrase] = totals.get(phrase, 0) + count
+            concept_ids.setdefault(phrase, []).append(concept_id)
+    return {phrase: (totals[phrase], tuple(concept_ids[phrase])) for phrase in totals}
+
+
+def _phrase_counts(prose: str, max_ngram: int) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for segment in _content_segments(_prose_tokens(prose)):
+        for phrase in _segment_phrases(segment, max_ngram):
+            counts[phrase] = counts.get(phrase, 0) + 1
+    return counts
+
+
+def _prose_tokens(text: str) -> list[str]:
+    folded = text.casefold().replace("\u2019", "'").replace("\u2018", "'")
+    return _CANDIDATE_TOKEN_RE.findall(folded)
+
+
+def _content_segments(tokens: Sequence[str]) -> list[list[str]]:
+    segments: list[list[str]] = []
+    current: list[str] = []
+    for token in tokens:
+        if token in _CANDIDATE_STOPWORDS:
+            if current:
+                segments.append(current)
+                current = []
+            continue
+        current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _segment_phrases(segment: Sequence[str], max_ngram: int) -> list[str]:
+    phrases: list[str] = []
+    size = len(segment)
+    for start in range(size):
+        stop = min(size, start + max_ngram)
+        for end in range(start + 1, stop + 1):
+            phrases.append(" ".join(segment[start:end]))
+    return phrases
+
+
+def _ranked_candidates(
+    counts: Mapping[str, tuple[int, tuple[str, ...]]],
+    *,
+    min_concepts: int,
+    limit: int,
+) -> tuple[CandidateConcept, ...]:
+    rows = [
+        (phrase, len(concept_ids), total, concept_ids[:_CANDIDATE_EXAMPLE_LIMIT])
+        for phrase, (total, concept_ids) in counts.items()
+        if len(concept_ids) >= min_concepts
+    ]
+    rows.sort(key=lambda row: (-row[1], -row[2], row[0]))
+    return tuple(
+        CandidateConcept(
+            phrase=phrase,
+            concept_count=concept_count,
+            total_count=total,
+            example_concept_ids=examples,
+        )
+        for phrase, concept_count, total, examples in rows[:limit]
+    )
 
 
 @dataclass

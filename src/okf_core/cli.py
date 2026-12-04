@@ -17,6 +17,7 @@ from okf_core import (
     BundleConfig,
     CacheMigrationError,
     CacheSchemaStatus,
+    CandidateConceptsError,
     ConceptManifestEntry,
     ConceptPathError,
     ConfigError,
@@ -34,6 +35,7 @@ from okf_core import (
     build_context_pack,
     concept_directories,
     concept_id_to_path,
+    find_candidate_concepts,
     find_similar_concepts,
     find_unlinked_mentions,
     generate_index,
@@ -765,6 +767,86 @@ def unlinked_mentions_cmd(
     click.echo(
         f"{len(applied.applied_suggestions)} link suggestion(s) selected in bundle "
         f"{bundle.name!r}: {len(applied.updated_files)} file(s) updated",
+        err=True,
+    )
+
+
+@cli.command("candidate-concepts")
+@click.option(
+    "--config",
+    "config_path",
+    default=None,
+    metavar="PATH",
+    help="Path to okf-core.toml (default: search upward from cwd).",
+)
+@click.option(
+    "--bundle",
+    "bundle_name",
+    default="default",
+    show_default=True,
+    metavar="NAME",
+    help="Named bundle from config.",
+)
+@click.option(
+    "--min-concepts",
+    type=int,
+    default=3,
+    show_default=True,
+    metavar="N",
+    help="Minimum number of distinct concepts a phrase must appear in.",
+)
+@click.option(
+    "--limit",
+    type=int,
+    default=50,
+    show_default=True,
+    metavar="N",
+    help="Maximum number of phrases to report.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
+def candidate_concepts_cmd(
+    config_path: str | None,
+    bundle_name: str,
+    min_concepts: int,
+    limit: int,
+    as_json: bool,
+) -> None:
+    """List recurring phrases that are not yet concept titles.
+
+    Reads concept bodies only. Does not edit notes or open the bundle cache.
+    """
+    _, bundle = _load(config_path, bundle_name)
+    try:
+        found = find_candidate_concepts(bundle, min_concepts=min_concepts, limit=limit)
+    except CandidateConceptsError as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(2)
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "bundle": bundle.name,
+                    "candidates": [
+                        _candidate_concept_dict(candidate)
+                        for candidate in found.candidates
+                    ],
+                    "problems": [
+                        _graph_problem_dict(problem) for problem in found.problems
+                    ],
+                },
+                cls=_Encoder,
+                indent=2,
+            )
+        )
+    else:
+        for candidate in found.candidates:
+            click.echo(_candidate_concept_line(candidate))
+        for problem in found.problems:
+            click.echo(f"{problem.concept_id}: {problem.message}", err=True)
+    click.echo(
+        f"Found {len(found.candidates)} candidate concept(s) in bundle "
+        f"{bundle.name!r}, {len(found.problems)} problems",
         err=True,
     )
 
@@ -2315,6 +2397,23 @@ def _link_dict(link: Any) -> dict[str, Any]:
         "target_path": str(link.target_path),
         "target_concept_id": link.target_concept_id,
     }
+
+
+def _candidate_concept_dict(candidate: Any) -> dict[str, Any]:
+    return {
+        "phrase": candidate.phrase,
+        "concept_count": candidate.concept_count,
+        "total_count": candidate.total_count,
+        "example_concept_ids": list(candidate.example_concept_ids),
+    }
+
+
+def _candidate_concept_line(candidate: Any) -> str:
+    examples = ", ".join(candidate.example_concept_ids)
+    return (
+        f"{candidate.phrase}  {candidate.concept_count} concepts  "
+        f"{candidate.total_count} mentions  {examples}"
+    )
 
 
 def _graph_problem_dict(problem: Any) -> dict[str, Any]:

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`find_candidate_concepts` and `okf candidate-concepts`**: report recurring 1–3 word phrases that appear across concept bodies and are not already a concept title or alias. The command is read-only, ignores code and link destinations, and does not open the bundle cache. (CCP-261)
 - **OKF v0.3 support** (`SUPPORTED_OKF_VERSION` is `(0, 3)`): a bundle may declare `okf_version: "0.3"` and `okf validate` plus the write paths accept it. A path without a leading `/` resolves from the containing file's directory; bundles declared 0.2 or earlier, or with no `okf_version`, still fall back to the bundle root when that relative target is missing. `concept_trust_tier` counts a verification only when its `at` is on or after `generated.at`. Deprecated concepts may set `superseded_by`. Root `index.md` keeps `title`, `description`, `license`, and other frontmatter across `okf index`. `x-` extension keys are accepted. Date-only timestamps are valid as the start of that UTC day. Unknown `status` values are not stable (`status_is_stable`). `log.md` frontmatter is a conformance error. Frontmatter parses as YAML 1.2 core schema, and a verification event needs both `by` and `at`. (CCP-1182)
 
 ### Removed

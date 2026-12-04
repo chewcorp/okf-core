@@ -160,7 +160,7 @@ All commands load `okf-core.toml` by searching upward from the current working d
 
 Call `okf --version` to print the package version.
 
-By default, commands emit machine-readable JSON on stdout and a one-line human-readable summary on stderr. The `--quiet` or `-q` option is supported on validation and file generation commands (`scan`, `validate`, `index`) to suppress command output and summary. Output-only query commands (such as `list-bundles`, `list-concepts`, `search`, `unlinked-mentions`, `context`, and `graph`) intentionally do not support `--quiet` since running them quietly would result in a complete no-op. Exit codes: `0` success, `1` errors or validation failures, `2` config or usage error.
+By default, commands emit machine-readable JSON on stdout and a one-line human-readable summary on stderr. The `--quiet` or `-q` option is supported on validation and file generation commands (`scan`, `validate`, `index`) to suppress command output and summary. Output-only query commands (such as `list-bundles`, `list-concepts`, `search`, `unlinked-mentions`, `candidate-concepts`, `context`, and `graph`) intentionally do not support `--quiet` since running them quietly would result in a complete no-op. Exit codes: `0` success, `1` errors or validation failures, `2` config or usage error.
 
 ### `okf list-bundles`
 
@@ -279,6 +279,20 @@ Without `--apply` (the default, unchanged read-only behavior), output contains `
 With `--apply`, every discovered suggestion is written into its source concept's body as `- [target_title](target_href)`, appended under a `--heading` section (default `## See also`, `--heading-level` default `2`) -- pass one or more `--select SOURCE_ID:TARGET_ID` to restrict which discovered suggestions are written instead of applying all of them; a `--select` value with no matching discovered suggestion exits `2` without writing anything. Suggestions targeting the same source concept are grouped into a single write to that file. A suggestion whose target already has a link somewhere in the section is skipped, so re-running `--apply` (with an overlapping or identical selection) is idempotent rather than duplicating bullets. Output is `{"bundle": "...", "applied_suggestions": [...], "updated_files": [...], "problems": [...]}`.
 
 Missing `okf_cache_dir`, a cache database that cannot be opened or whose schema is not current (the same `run okf migrate-db` / upgrade cases as `okf search`), config errors, unknown bundles, a malformed `--select` value, and an unmatched `--select` pair exit `2`. Empty suggestions and non-fatal read or parse problems exit `0`. A write-planning failure (e.g. an invalid `--heading-level`, or an unrelated reference-style link definition in a target file) exits `1`.
+
+### `okf candidate-concepts`
+
+Lists recurring phrases in concept bodies that are not already a concept title or alias:
+
+```sh
+okf candidate-concepts [--config PATH] [--bundle NAME] [--min-concepts N] [--limit N] [--json]
+```
+
+Visible body prose is split into phrases of one to three words. Fenced and indented code blocks, inline code, image destinations, and Markdown link destinations are excluded; frontmatter is not searched. A fixed list of English function words is dropped, and those words also break a phrase so it does not run across them. A phrase that case-insensitively equals a concept `title`, or an optional `alias` string or `aliases` list of strings, is dropped. A phrase is reported only when it occurs in at least `--min-concepts` distinct concepts (default 3). Results are ordered by that concept count, then by total mentions, then by the phrase. Each row includes up to five example concept ids. The command does not edit notes and does not open or create the bundle cache.
+
+Without `--json`, each row is `phrase  N concepts  M mentions  id, id`. Problems in that mode go to stderr. `--json` emits `bundle`, `candidates` (`phrase`, `concept_count`, `total_count`, `example_concept_ids`), and non-fatal `problems`. A one-line count is written to stderr in both modes. `--min-concepts` below 1, `--limit` below 0, config errors, and an unknown bundle exit `2`. An empty candidate list and non-fatal read, parse, or alias-shape problems exit `0`.
+
+The library equivalent is `find_candidate_concepts(bundle, *, min_concepts=3, max_ngram=3, limit=50)`, returning a frozen `CandidateConceptsResult`.
 
 ### `okf context`
 
@@ -949,6 +963,8 @@ External URLs, fragment-only links, `mailto:` links, non-Markdown assets, and co
 `links_from(graph, concept_id)`, `backlinks_to(graph, concept_id)`, and `neighborhood(graph, concept_id, depth=1)` provide deterministic traversal over resolved links. Neighborhood traversal treats links as bidirectional for discovery while preserving directed edges in the underlying graph. It raises `ValueError` for unknown concept IDs or negative depths.
 
 `find_unlinked_mentions(bundle, *, refresh=True)` scans visible concept-body prose for mentions of other concept titles that are not already Markdown links, returning an `UnlinkedMentionsResult` with `suggestions` (a tuple of `LinkSuggestion`) and `problems` (non-fatal read/parse failures). Fenced and indented code blocks, inline code, image destinations, and Markdown link destinations are excluded; displayed link text remains eligible prose. Each `LinkSuggestion` identifies the source and target concept, the target's `target_title`, and `matched_text`, an annotated prose excerpt from the FTS engine with `[`/`]` highlight markers around matched terms and `...` for truncation (not a literal string match). Requires `bundle.okf_cache_dir` to be configured and the cache file to be openable at the current schema version (raises `SearchConfigError` otherwise, with the `run okf migrate-db` sentence in the stale-cache case -- see Cache Database above); pass `refresh=False` to query the existing FTS cache without rebuilding it, which is read-only and yields no suggestions if no index has been built yet. Concept files are then read only for concepts present in that index.
+
+`find_candidate_concepts(bundle, *, min_concepts=3, max_ngram=3, limit=50)` scans that same visible body prose for phrases of 1 to `max_ngram` words that recur across concepts and are not already a concept title or alias. It returns a `CandidateConceptsResult` whose `candidates` are frozen `CandidateConcept` records (`phrase`, `concept_count`, `total_count`, and up to five `example_concept_ids`) and whose `problems` are `GraphProblem` records, the same shape `UnlinkedMentionsResult.problems` uses. English function words are dropped. Optional frontmatter `alias` (a string) and `aliases` (a list of strings) are treated as titles for that exclusion; any other shape is an `invalid-alias` problem and is not used as a title. A phrase is included only when its `concept_count` is at least `min_concepts`. Ordering is concept count, then total mentions, then phrase. The scan does not open or create the bundle cache and does not write concept files. A non-`BundleConfig` bundle, a bool, or an int below the minimum (`min_concepts` and `max_ngram` at least 1, `limit` at least 0) raises `CandidateConceptsError`.
 
 `link_suggestion_href(suggestion)` computes the Markdown link destination a suggestion would be written with: a `suggestion.source_path`-relative, POSIX-separator, percent-encoded path to `suggestion.target_path` -- the same relative-target convention `link_target_for_new_location` uses for a moved concept's rewritten link.
 

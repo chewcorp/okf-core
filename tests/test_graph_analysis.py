@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
 from okf_core import (
     ArticulationPoint,
+    BundleConfig,
     BundleGraphAnalysis,
+    CandidateConceptsError,
+    CandidateConceptsResult,
     GraphAnalysisError,
     GraphModelEdge,
     GraphModelExcludedLink,
@@ -18,6 +22,7 @@ from okf_core import (
     RankedConcept,
     WeaklyConnectedComponents,
     analyze_normalized_graph,
+    find_candidate_concepts,
 )
 
 
@@ -532,3 +537,343 @@ def test_repeated_analysis_portable_dict_is_byte_identical() -> None:
     assert "timestamp" not in dumped
     assert "/tmp/" not in dumped
     assert first.to_portable_dict()["bundle_name"] == "docs"
+
+
+def _candidate_bundle(root: Path, **overrides: object) -> BundleConfig:
+    values: dict[str, object] = {
+        "name": "docs",
+        "bundle_root": root,
+        "include": ("**/*.md",),
+        "exclude": (),
+        "reserved_filenames": ("index.md", "log.md"),
+        "concept_path_strategy": "relative-path",
+    }
+    values.update(overrides)
+    return BundleConfig(**values)  # type: ignore[arg-type]
+
+
+def _write_note(
+    path: Path, *, title: str | None, body: str, extra_frontmatter: str = ""
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    title_line = f"title: {title}\n" if title is not None else ""
+    path.write_text(
+        f"---\ntype: concept\n{title_line}{extra_frontmatter}---\n{body}",
+        encoding="utf-8",
+    )
+
+
+def _write_recurring_phrase(root: Path) -> None:
+    bodies = (
+        "The graph centrality appears here.\n",
+        "THE GRAPH CENTRALITY appears here.\n",
+        "the graph centrality appears here.\n",
+    )
+    titles = ("Alpha", "Beta", "Gamma")
+    for name, title, body in zip(("a", "b", "c"), titles, bodies, strict=True):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+
+def _recurring_phrases(root: Path) -> CandidateConceptsResult:
+    return find_candidate_concepts(_candidate_bundle(root))
+
+
+def test_phrase_in_three_concepts_without_that_title_is_reported(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+
+    result = _recurring_phrases(root)
+
+    assert isinstance(result, CandidateConceptsResult)
+    match = next(
+        candidate
+        for candidate in result.candidates
+        if candidate.phrase == "graph centrality"
+    )
+    assert match.concept_count == 3
+    assert match.total_count == 3
+    assert match.example_concept_ids == ("a", "b", "c")
+    assert result.problems == ()
+
+
+def test_phrase_is_not_reported_once_a_concept_title_matches(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    _write_note(
+        root / "defined.md",
+        title="Graph Centrality",
+        body="Already written up.\n",
+    )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+    assert "appears" in phrases
+
+
+def test_alias_suppresses_the_same_phrase(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    _write_note(
+        root / "defined.md",
+        title="Defined",
+        body="Already written up.\n",
+        extra_frontmatter="aliases:\n  - Graph centrality\n",
+    )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+
+
+def test_singular_alias_string_suppresses_the_phrase(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    _write_note(
+        root / "defined.md",
+        title="Defined",
+        body="Already written up.\n",
+        extra_frontmatter='alias: "Graph centrality"\n',
+    )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```\ngraph centrality\n```\nLocal wording.\n",
+        "    graph centrality\n\nLocal wording.\n",
+        "Use `graph centrality` today.\n",
+        "See the [notes](https://example.test/graph-centrality) today.\n",
+    ],
+    ids=["fenced-code", "indented-code", "inline-code", "link-destination"],
+)
+def test_code_and_link_destinations_are_not_candidate_prose(
+    tmp_path: Path, body: str
+) -> None:
+    root = tmp_path / "docs"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+
+
+def test_frontmatter_is_not_candidate_prose(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(
+            root / f"{name}.md",
+            title=title,
+            body="Local wording.\n",
+            extra_frontmatter="description: graph centrality\n",
+        )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+
+
+def test_displayed_link_text_stays_eligible_prose(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "See [graph centrality](https://example.test/docs) today.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" in phrases
+
+
+def test_stopword_breaks_a_phrase(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "The graph of centrality appears.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+    assert "graph" in phrases
+    assert "centrality" in phrases
+
+
+def test_candidate_concepts_are_deterministic(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    bundle = _candidate_bundle(root)
+
+    first = find_candidate_concepts(bundle)
+    second = find_candidate_concepts(bundle)
+
+    assert first == second
+    assert [candidate.phrase for candidate in first.candidates] == [
+        "appears",
+        "centrality",
+        "centrality appears",
+        "graph",
+        "graph centrality",
+        "graph centrality appears",
+    ]
+
+
+def test_higher_total_count_ranks_ahead_of_equal_concept_count(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_note(
+        root / "a.md",
+        title="Alpha",
+        body="Graph centrality. Graph centrality. Latent topic.\n",
+    )
+    _write_note(root / "b.md", title="Beta", body="Graph centrality. Latent topic.\n")
+    _write_note(root / "c.md", title="Gamma", body="Graph centrality. Latent topic.\n")
+
+    result = _recurring_phrases(root)
+    phrases = [candidate.phrase for candidate in result.candidates]
+    repeated = next(
+        candidate
+        for candidate in result.candidates
+        if candidate.phrase == "graph centrality"
+    )
+
+    assert repeated.total_count == 4
+    assert repeated.concept_count == 3
+    assert phrases.index("graph centrality") < phrases.index("latent topic")
+
+
+def test_example_concept_ids_are_the_first_five_sorted_ids(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    for name in ("f", "a", "c", "e", "b", "d"):
+        _write_note(
+            root / f"{name}.md",
+            title=name.upper(),
+            body="Graph centrality appears here.\n",
+        )
+
+    match = next(
+        candidate
+        for candidate in _recurring_phrases(root).candidates
+        if candidate.phrase == "graph centrality"
+    )
+
+    assert match.concept_count == 6
+    assert match.example_concept_ids == ("a", "b", "c", "d", "e")
+
+
+def test_phrase_below_min_concepts_is_not_reported(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_note(root / "a.md", title="Alpha", body="Graph centrality appears here.\n")
+    _write_note(root / "b.md", title="Beta", body="Graph centrality appears here.\n")
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert phrases == []
+
+
+def test_max_ngram_limits_phrase_length(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+
+    result = find_candidate_concepts(_candidate_bundle(root), max_ngram=1)
+
+    assert "graph centrality" not in [
+        candidate.phrase for candidate in result.candidates
+    ]
+    assert "graph" in [candidate.phrase for candidate in result.candidates]
+
+
+def test_limit_zero_returns_no_candidates(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+
+    result = find_candidate_concepts(_candidate_bundle(root), limit=0)
+
+    assert result.candidates == ()
+
+
+def test_invalid_alias_is_a_problem_and_does_not_suppress(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    _write_note(
+        root / "defined.md",
+        title="Defined",
+        body="Already written up.\n",
+        extra_frontmatter="aliases: 4\n",
+    )
+
+    result = _recurring_phrases(root)
+
+    assert "graph centrality" in [candidate.phrase for candidate in result.candidates]
+    assert [problem.kind for problem in result.problems] == ["invalid-alias"]
+    assert result.problems[0].concept_id == "defined"
+
+
+def test_punctuation_only_title_does_not_exclude_body_phrases(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    _write_note(root / "marks.md", title='"???"', body="Marks only.\n")
+    _write_note(root / "untitled.md", title=None, body="No title here.\n")
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" in phrases
+
+
+def test_decode_error_is_reported_without_dropping_other_concepts(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    (root / "bad.md").write_bytes(b"\xff\xfe not utf-8")
+
+    result = _recurring_phrases(root)
+
+    assert "graph centrality" in [candidate.phrase for candidate in result.candidates]
+    assert any(problem.kind == "decode-error" for problem in result.problems)
+
+
+def test_candidate_concepts_does_not_create_a_cache_or_edit_notes(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    before = {path: path.read_bytes() for path in sorted(root.glob("*.md"))}
+    cache = tmp_path / "cache"
+
+    find_candidate_concepts(_candidate_bundle(root, okf_cache_dir=cache))
+
+    after = {path: path.read_bytes() for path in sorted(root.glob("*.md"))}
+    assert after == before
+    assert not cache.exists()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"min_concepts": True}, "min_concepts"),
+        ({"min_concepts": 0}, "min_concepts"),
+        ({"max_ngram": 1.5}, "max_ngram"),
+        ({"max_ngram": 0}, "max_ngram"),
+        ({"limit": -1}, "limit"),
+        ({"limit": "50"}, "limit"),
+    ],
+)
+def test_invalid_candidate_arguments_raise(
+    tmp_path: Path, kwargs: dict[str, object], match: str
+) -> None:
+    root = tmp_path / "docs"
+    root.mkdir()
+    bundle = _candidate_bundle(root)
+
+    with pytest.raises(CandidateConceptsError, match=match):
+        find_candidate_concepts(bundle, **kwargs)  # type: ignore[arg-type]
+
+
+def test_non_bundle_raises_candidate_concepts_error() -> None:
+    with pytest.raises(CandidateConceptsError, match="BundleConfig"):
+        find_candidate_concepts(object())  # type: ignore[arg-type]

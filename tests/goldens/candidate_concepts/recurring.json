@@ -1,0 +1,66 @@
+{
+  "bundle": "default",
+  "candidates": [
+    {
+      "phrase": "appears",
+      "concept_count": 3,
+      "total_count": 3,
+      "example_concept_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "phrase": "centrality",
+      "concept_count": 3,
+      "total_count": 3,
+      "example_concept_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "phrase": "centrality appears",
+      "concept_count": 3,
+      "total_count": 3,
+      "example_concept_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "phrase": "graph",
+      "concept_count": 3,
+      "total_count": 3,
+      "example_concept_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "phrase": "graph centrality",
+      "concept_count": 3,
+      "total_count": 3,
+      "example_concept_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "phrase": "graph centrality appears",
+      "concept_count": 3,
+      "total_count": 3,
+      "example_concept_ids": [
+        "a",
+        "b",
+        "c"
+      ]
+    }
+  ],
+  "problems": []
+}
