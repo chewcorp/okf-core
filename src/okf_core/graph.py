@@ -861,8 +861,10 @@ def find_candidate_concepts(
     :func:`find_unlinked_mentions`; frontmatter is not prose. English function
     words are dropped and break a phrase. A phrase that case-insensitively
     equals an existing concept title, or an ``alias`` / ``aliases`` string, is
-    dropped. A phrase is reported only when it occurs in at least
-    ``min_concepts`` concepts.
+    dropped; function words are removed from that title or alias first, so
+    ``The Graph Centrality`` suppresses ``graph centrality`` and leaves the
+    separate words ``graph`` and ``centrality``. A phrase is reported only
+    when it occurs in at least ``min_concepts`` concepts.
 
     Each candidate carries the phrase, the number of distinct concepts that
     use it, the total number of occurrences, and up to five example concept
@@ -988,7 +990,15 @@ def _alias_texts(value: object) -> list[str] | None:
 
 
 def _title_phrase(text: str) -> str | None:
-    tokens = _prose_tokens(text)
+    """Return the stopword-free phrase a title or alias excludes.
+
+    Candidate phrases never contain function words, so a title is compared
+    in that same form. ``The Graph Centrality`` excludes ``graph centrality``
+    and not the separate words ``graph`` and ``centrality``.
+    """
+    tokens = [
+        token for token in _prose_tokens(text) if token not in _CANDIDATE_STOPWORDS
+    ]
     if not tokens:
         return None
     return " ".join(tokens)

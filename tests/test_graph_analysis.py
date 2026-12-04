@@ -613,6 +613,22 @@ def test_phrase_is_not_reported_once_a_concept_title_matches(tmp_path: Path) -> 
     assert "appears" in phrases
 
 
+def test_title_with_stopwords_suppresses_the_content_phrase(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_recurring_phrase(root)
+    _write_note(
+        root / "defined.md",
+        title="The Graph Centrality",
+        body="Already written up.\n",
+    )
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality" not in phrases
+    assert "graph" in phrases
+    assert "appears" in phrases
+
+
 def test_alias_suppresses_the_same_phrase(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     _write_recurring_phrase(root)
