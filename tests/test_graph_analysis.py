@@ -784,6 +784,35 @@ def test_decomposed_accent_matches_the_composed_title(tmp_path: Path) -> None:
     assert "appears" in phrases
 
 
+def test_curly_quoted_title_is_not_a_separate_candidate(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_note(
+        root / "defined.md",
+        title="Graph Centrality",
+        body="Already written up.\n",
+    )
+    quoted = "We call it \u2018Graph Centrality\u2019.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=quoted)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "graph centrality'" not in phrases
+    assert "graph centrality" not in phrases
+
+
+def test_internal_apostrophe_stays_inside_the_word(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    body = "We don't invent a fresh phrase here.\n"
+    for name, title in (("a", "Alpha"), ("b", "Beta"), ("c", "Gamma")):
+        _write_note(root / f"{name}.md", title=title, body=body)
+
+    phrases = [candidate.phrase for candidate in _recurring_phrases(root).candidates]
+
+    assert "don" not in phrases
+    assert "fresh phrase" in phrases
+
+
 def test_devanagari_word_stays_one_token(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     body = "\u0928\u092e\u0938\u094d\u0924\u0947 appears here.\n"

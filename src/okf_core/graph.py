@@ -868,7 +868,9 @@ def find_candidate_concepts(
     paragraph, list item, hard line break, inline code span, or image starts
     a new phrase, while a soft wrap inside a paragraph does not. Words are
     compared in Unicode NFC, and combining marks stay with the word they
-    follow. Link destinations are not resolved, so a destination the
+    follow. An apostrophe stays only between word characters, so a quoted
+    title matches the unquoted title and ``don't`` stays one word. Link
+    destinations are not resolved, so a destination the
     filesystem cannot stat does not abort the report. A phrase
     that case-insensitively equals an existing concept title, or an ``alias``
     / ``aliases`` string, is dropped; function words are removed from that
@@ -1082,7 +1084,11 @@ def _prose_tokens(text: str) -> list[str]:
     )
     tokens: list[str] = []
     current: list[str] = []
-    for char in folded:
+    chars = tuple(folded)
+    for index, char in enumerate(chars):
+        if char == "'" and current and _is_word_base(_char_at(chars, index + 1)):
+            current.append(char)
+            continue
         if _continues_token(char, continuing=bool(current)):
             current.append(char)
             continue
@@ -1094,13 +1100,22 @@ def _prose_tokens(text: str) -> list[str]:
     return tokens
 
 
+def _char_at(chars: Sequence[str], index: int) -> str:
+    if index >= len(chars):
+        return ""
+    return chars[index]
+
+
+def _is_word_base(char: str) -> bool:
+    if not char:
+        return False
+    return unicodedata.category(char).startswith(("L", "N"))
+
+
 def _continues_token(char: str, *, continuing: bool) -> bool:
-    if char == "'" and continuing:
+    if _is_word_base(char):
         return True
-    category = unicodedata.category(char)
-    if category.startswith(("L", "N")):
-        return True
-    return continuing and category in _MARK_CATEGORIES
+    return continuing and unicodedata.category(char) in _MARK_CATEGORIES
 
 
 def _content_segments(tokens: Sequence[str]) -> list[list[str]]:
