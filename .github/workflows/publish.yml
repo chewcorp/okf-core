@@ -21,13 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
     steps:
-      # Pack and build the tag being published. workflow_dispatch otherwise
-      # checks out whatever ref was selected in the form, and `release` runs
-      # the workflow from the default branch. Either one would upload this
-      # checkout's corpus onto a different release with --clobber.
-      - uses: actions/checkout@v4
+      # Tooling (gen_index.py) comes from the workflow that is running.
+      # The package and corpus come from the release tag. One checkout cannot
+      # be both: a tag such as v0.1.0 has no index generator, and the default
+      # branch is not the release being published.
+      - name: Check out workflow
+        uses: actions/checkout@v4
+        with:
+          path: tooling
+
+      - name: Check out release
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag_name }}
+          path: source
 
       - uses: actions/setup-python@v5
         with:
@@ -37,9 +44,11 @@ jobs:
         run: python -m pip install build
 
       - name: Build package
+        working-directory: source
         run: python -m build
 
       - name: Pack conformance corpus
+        working-directory: source
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
         run: |
@@ -68,9 +77,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
         run: |
-          assets=(dist/*)
-          if compgen -G "okf-conformance-*.tar.gz" >/dev/null; then
-            assets+=(okf-conformance-*.tar.gz)
+          assets=(source/dist/*)
+          if compgen -G "source/okf-conformance-*.tar.gz" >/dev/null; then
+            assets+=(source/okf-conformance-*.tar.gz)
           fi
           gh release upload "$TAG" "${assets[@]}" --clobber
 
@@ -78,10 +87,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: python .github/scripts/gen_index.py dist/ pages/
+        run: python tooling/.github/scripts/gen_index.py source/dist tooling/pages
 
       - name: Deploy to gh-pages
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./pages
+          publish_dir: tooling/pages
