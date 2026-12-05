@@ -55,10 +55,21 @@ then in the ports.
 from cwd, `--config` wins), the same tables and keys, and fails closed on
 unknown keys with exit 2.
 
-**P5. Same files on write.** Commands that write (`index`, `move`,
-`log-append`, `source-add`, `stamp-*`, `graph-repair`, `stable-id`) produce the
-canonical form in okf-core's ADR-0002. Whether that means byte-identical to
-okf-core or only parse-equal and idempotent is open (O1 below).
+**P5. Consistent, idempotent writes; not byte-identical.** Russell decided
+on 5 December 2026 (O1): byte-identical output is not a goal. Commands that
+write (`index`, `move`, `log-append`, `source-add`, `stamp-*`,
+`graph-repair`, `stable-id`) must:
+
+- make the change the command asks for, with the same resulting data as
+  okf-core (frontmatter values, link targets, log entries, index entries);
+- write a document every implementation accepts as valid, so no tool flags or
+  rewrites another tool's output for no reason;
+- touch only the documents the command is asked to change;
+- be consistent within the tool: one documented output form, and running the
+  same write again on its own output changes nothing (idempotent).
+
+Formatting choices such as paragraph wrapping or key order may differ between
+implementations; each only has to be consistent with itself.
 
 **P6. Same cache rules.** Honours `okf_cache_dir`. Whether a port must share
 okf-core's SQLite cache file is open (O2 below).
@@ -92,7 +103,8 @@ holds and okf-core stays the oracle:
   and 2;
 - for each fixture, the command lines to run, and okf-core's stdout, stderr
   summary, and exit code, recorded with the bundle root replaced by a token;
-- for writers, the fixture tree before and after;
+- for writers, the fixture tree before and after, compared on the resulting
+  data and validity (P5), not on bytes;
 - a version stamp naming the okf-core release that recorded it;
 - a plain runner contract (run a binary, compare), so each port's test suite
   can consume the corpus without Python.
@@ -122,11 +134,8 @@ They are requirements for okf-go and okf-rs, and nice-to-haves for okf-ts.
 
 ## 6. Open calls for Russell
 
-- **O1 Write fidelity.** (a) Byte-identical to okf-core on every corpus write
-  fixture; simplest to check, but ties each port to mdformat-gfm's exact
-  rendering. (b) Meets ADR-0002's framework (one documented form, parse-equal,
-  idempotent) and matches on the corpus; less coupling, needs a written form
-  spec that okf-core does not have apart from its code.
+- **O1 Write fidelity.** Decided 5 December 2026: consistency and
+  idempotence, not byte-identical output. See P5.
 - **O2 Shared cache.** (a) Ports read and write okf-core's SQLite schema, so
   mixed use on one bundle works. (b) Each port keeps its own cache file; simpler,
   but a bundle used by two implementations builds two caches.
