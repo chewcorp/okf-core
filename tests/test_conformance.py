@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sqlite3
+import stat
 import sys
 from pathlib import Path
 
@@ -137,6 +139,64 @@ def test_tokenize_replaces_a_bare_json_path() -> None:
         conformance.tokenize_text(text, "/tmp/fixture")
         == '{"bundle_root": "{BUNDLE_ROOT}"}'
     )
+
+
+def test_tokenize_stdout_decodes_windows_json_paths() -> None:
+    root = "C:\\Users\\dev\\Temp\\fixture"
+    payload = {
+        "bundle_root": root,
+        "path": root + "\\notes\\alpha.md",
+        "config_path": root + "\\okf-core.toml",
+    }
+    text = json.dumps(payload, indent=2) + "\n"
+    tokenized = conformance.tokenize_stdout(text, root)
+    assert json.loads(tokenized) == {
+        "bundle_root": "{BUNDLE_ROOT}",
+        "path": "{BUNDLE_ROOT}/notes/alpha.md",
+        "config_path": "{BUNDLE_ROOT}/okf-core.toml",
+    }
+
+
+def test_tokenize_stdout_decodes_unicode_escapes_in_the_root() -> None:
+    root = "/tmp/caf\u00e9/fixture"
+    text = json.dumps({"path": root + "/notes/a.md"}, indent=2) + "\n"
+    assert "\\u00e9" in text
+    assert json.loads(conformance.tokenize_stdout(text, root)) == {
+        "path": "{BUNDLE_ROOT}/notes/a.md"
+    }
+
+
+def test_tokenize_text_normalizes_windows_stderr_separators() -> None:
+    root = "C:\\Users\\dev\\Temp\\fixture"
+    stderr = (
+        "Configuration error: Invalid OKF configuration in "
+        + root
+        + "\\okf-core.toml: extra\n"
+    )
+    assert conformance.tokenize_text(stderr, root) == (
+        "Configuration error: Invalid OKF configuration in "
+        "{BUNDLE_ROOT}/okf-core.toml: extra\n"
+    )
+
+
+def test_execute_resolves_a_relative_okf_before_chdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name != "posix":
+        pytest.skip("relative binary test uses a POSIX script")
+    binary = tmp_path / "okf"
+    binary.write_text("#!/bin/sh\nprintf 'ok\\n'\nexit 0\n")
+    binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.chdir(tmp_path)
+    case = conformance.Case(
+        id="list-bundles",
+        tier="T1",
+        fixture="t1-read",
+        argv=("--config", "{BUNDLE_ROOT}/okf-core.toml"),
+    )
+    run = conformance.execute(case, "./okf")
+    assert run.exit_code == 0
+    assert run.stdout == "ok\n"
 
 
 def test_load_cases_rejects_an_unknown_fixture(tmp_path: Path) -> None:

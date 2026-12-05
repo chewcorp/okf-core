@@ -23,7 +23,9 @@ A release of okf-core attaches `okf-conformance-<tag>.tar.gz`, which is this dir
 2. Resolve that copy to an absolute path with no trailing slash. Call it the bundle root.
 3. Build the argument list from `argv`. Replace every `{BUNDLE_ROOT}` in each argument with the bundle root.
 4. Run `<your-okf> <argv...>` with the working directory set to the bundle root. Capture stdout, stderr, and the exit code. Do not add a config-discovery step of your own; the arguments name `--config`.
-5. In stdout and stderr, replace the bundle root with `{BUNDLE_ROOT}`. Also replace the same path written with `\` separators. Replace a match only at a path boundary. A boundary is the end of the text, or a following character that does not continue the last path component: a separator (`/` or `\`), a quote, whitespace, or JSON punctuation (`,`, `}`, `]`, `:`, `)`). Leave a longer path alone when the next character continues that component (`/tmp/fixture-extra` is not `/tmp/fixture`). The separator or punctuation stays in the text; only the root is replaced. A bare root inside JSON, such as `"bundle_root": "/tmp/fixture"`, becomes `"bundle_root": "{BUNDLE_ROOT}"`.
+5. Replace the bundle root with `{BUNDLE_ROOT}`, then write every separator in that path as `/`. The recorded files use `/` even when the command ran on Windows.
+   - **stdout that is JSON.** Decode it first (`json.loads`), then replace the root inside string values and object keys. Decoding is what sees a Windows path: the raw text stores `\` as `\\` and may store non-ASCII as `\uXXXX`. A boundary is the end of the string, or a following character that does not continue the last path component (a separator, or anything that is not a path character). Leave a longer path alone (`/tmp/fixture-extra` is not `/tmp/fixture`).
+   - **stderr, and stdout that is not JSON.** Replace the root text in either separator style, at the same kind of boundary. A bare root inside JSON text such as `"bundle_root": "/tmp/fixture"` becomes `"bundle_root": "{BUNDLE_ROOT}"`. Turn `\` separators that follow the token into `/`, so `C:\bundle\okf-core.toml` becomes `{BUNDLE_ROOT}/okf-core.toml`.
 6. Compare, using the rules below.
 
 `tree_after` is `null` for every case in this corpus. Skip the tree. Writer tiers will set it to `"after"` and store the fixture tree after the command in `recorded/<id>/after/`. The runner will then compare file bytes at relative POSIX paths and will ignore a top-level `.okf-cache/` directory. That check is not part of T1.
@@ -34,7 +36,7 @@ Fixture files do not contain the token `{BUNDLE_ROOT}`.
 
 **Exit code.** Exact. `0` success, `1` errors or validation failures, `2` config or usage error. `graph --broken` stays `0` when the bundle has broken links. `recorded/graph-broken` is that case. `recorded/validate-error` is exit 1. `recorded/list-bundles-bad-config` is exit 2.
 
-**stderr.** Exact text after token replacement, including the trailing newline. This is the one-line summary, or the configuration-error line.
+**stderr.** Exact text after token replacement and separator normalization, including the trailing newline. This is the one-line summary, or the configuration-error line.
 
 **stdout, when it is not JSON.** Exact text after token replacement. Empty stdout matches empty stdout. `json.loads` decides: leading and trailing whitespace is ignored, and any other parse failure means the text is not JSON.
 

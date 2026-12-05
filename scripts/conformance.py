@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     """Check the corpus, or rewrite its recorded output from ``okf``."""
 
     args = _parse_args(argv)
-    okf = args.okf or default_okf()
+    okf = _resolve_okf(args.okf or default_okf())
     cases = load_cases(_CASES_PATH, _FIXTURES)
     version = okf_version(okf)
     if args.write:
@@ -91,6 +91,19 @@ def default_okf() -> str:
     if found:
         return found
     raise SystemExit(f"could not find {name}; pass --okf")
+
+
+def _resolve_okf(okf: str) -> str:
+    """Make a relative ``okf`` absolute before ``execute`` changes directory.
+
+    A path with a directory component is resolved from the caller's cwd.
+    A bare name stays on ``PATH``; resolving it would pin a cwd-relative file
+    that ``subprocess`` would not have searched for.
+    """
+
+    if os.path.dirname(okf):
+        return str(Path(okf).expanduser().resolve())
+    return okf
 
 
 def okf_version(okf: str) -> str:
@@ -176,6 +189,7 @@ def stamp_payload(version: str) -> dict[str, str]:
 def execute(case: Case, okf: str) -> Run:
     """Copy the fixture, run ``okf``, and tokenize absolute paths."""
 
+    okf = _resolve_okf(okf)
     with tempfile.TemporaryDirectory(prefix="okf-conformance-") as tmp:
         dest = Path(tmp) / "fixture"
         shutil.copytree(_FIXTURES / case.fixture, dest)
@@ -191,20 +205,36 @@ def execute(case: Case, okf: str) -> Run:
         )
         return Run(
             exit_code=completed.returncode,
-            stdout=tokenize_text(completed.stdout, root),
+            stdout=tokenize_stdout(completed.stdout, root),
             stderr=tokenize_text(completed.stderr, root),
         )
 
 
 def tokenize_text(text: str, root: str, token: str = TOKEN) -> str:
-    """Replace ``root`` with ``token`` only at a path boundary."""
+    """Replace ``root`` in plain text and write following separators as ``/``."""
 
-    roots = {root.rstrip("/\\")}
-    roots.add(root.rstrip("/\\").replace("/", "\\"))
-    for candidate in sorted(roots, key=len, reverse=True):
-        if candidate:
-            text = _replace_path_prefix(text, candidate, token)
-    return text
+    for candidate in _root_spellings(root):
+        text = _replace_path_prefix(text, candidate, token)
+    return _normalize_backslashes_after_token(text, token)
+
+
+def tokenize_stdout(text: str, root: str) -> str:
+    """Tokenize JSON stdout after decoding, so escapes and ``\\`` paths match.
+
+    ``okf`` JSON-encodes paths. On Windows that doubles backslashes and may
+    escape non-ASCII as ``\\uXXXX``, so a raw text search misses the root.
+    Decoding first makes the path a normal string. Separators in a replaced
+    path are written as ``/`` to match the Linux recording.
+    """
+
+    parsed = _parse_json(text)
+    if parsed is _NOT_JSON:
+        return tokenize_text(text, root)
+    normalized = _normalize_json(parsed, _root_spellings(root))
+    rendered = json.dumps(normalized, indent=2)
+    if text.endswith("\n"):
+        rendered += "\n"
+    return rendered
 
 
 def stdout_diffs(expected: str, actual: str) -> list[str]:
@@ -416,6 +446,71 @@ def _recorded_filename_diffs(recorded: Path) -> list[str]:
     if names == expected:
         return []
     return [f"{recorded.name}: recorded files {sorted(names)} != {sorted(expected)}"]
+
+
+def _root_spellings(root: str) -> tuple[str, ...]:
+    stripped = root.rstrip("/\\")
+    spellings = {
+        stripped,
+        stripped.replace("/", "\\"),
+        stripped.replace("\\", "/"),
+    }
+    return tuple(sorted((item for item in spellings if item), key=len, reverse=True))
+
+
+def _normalize_json(value: Any, roots: tuple[str, ...]) -> Any:
+    if isinstance(value, str):
+        return _normalize_path_string(value, roots)
+    if isinstance(value, list):
+        return [_normalize_json(item, roots) for item in value]
+    if isinstance(value, dict):
+        return {
+            _normalize_path_string(key, roots) if isinstance(key, str) else key: (
+                _normalize_json(item, roots)
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
+def _normalize_path_string(value: str, roots: tuple[str, ...]) -> str:
+    updated = value
+    for root in roots:
+        updated = _replace_path_prefix(updated, root, TOKEN)
+    if updated == value:
+        return value
+    return updated.replace("\\", "/")
+
+
+def _normalize_backslashes_after_token(text: str, token: str) -> str:
+    pieces: list[str] = []
+    start = 0
+    while True:
+        index = text.find(token, start)
+        if index < 0:
+            pieces.append(text[start:])
+            return "".join(pieces)
+        end = index + len(token)
+        pieces.append(text[start:end])
+        suffix, consumed = _slash_path_suffix(text[end:])
+        pieces.append(suffix)
+        start = end + consumed
+
+
+def _slash_path_suffix(suffix: str) -> tuple[str, int]:
+    out: list[str] = []
+    index = 0
+    while index < len(suffix):
+        char = suffix[index]
+        if char in "/\\":
+            out.append("/")
+            index += 1
+            continue
+        if char in _PATH_END:
+            break
+        out.append(char)
+        index += 1
+    return "".join(out), index
 
 
 def _replace_path_prefix(text: str, root: str, token: str) -> str:

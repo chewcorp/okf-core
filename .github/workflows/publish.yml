@@ -21,7 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
     steps:
+      # Pack and build the tag being published. workflow_dispatch otherwise
+      # checks out whatever ref was selected in the form, and `release` runs
+      # the workflow from the default branch. Either one would upload this
+      # checkout's corpus onto a different release with --clobber.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag_name }}
 
       - uses: actions/setup-python@v5
         with:
@@ -36,12 +42,37 @@ jobs:
       - name: Pack conformance corpus
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
-        run: tar -czf "okf-conformance-${TAG}.tar.gz" -C conformance .
+        run: |
+          if [ ! -f conformance/stamp.json ]; then
+            echo "no conformance corpus at ${TAG}; skipping corpus asset"
+            exit 0
+          fi
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          tag = os.environ["TAG"]
+          version = tag[1:] if tag.startswith("v") else tag
+          recorded = json.load(open("conformance/stamp.json", encoding="utf-8"))
+          stamp_version = recorded.get("okf_core_version")
+          if stamp_version != version:
+              sys.exit(
+                  f"stamp okf_core_version {stamp_version} does not match release {version}"
+              )
+          PY
+          tar -czf "okf-conformance-${TAG}.tar.gz" -C conformance .
 
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload ${{ github.event.release.tag_name || inputs.tag_name }} dist/* okf-conformance-*.tar.gz --clobber
+          TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+        run: |
+          assets=(dist/*)
+          if compgen -G "okf-conformance-*.tar.gz" >/dev/null; then
+            assets+=(okf-conformance-*.tar.gz)
+          fi
+          gh release upload "$TAG" "${assets[@]}" --clobber
 
       - name: Generate Pages index
         env:
