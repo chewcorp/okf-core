@@ -81,7 +81,9 @@ jobs:
           if compgen -G "source/okf-conformance-*.tar.gz" >/dev/null; then
             assets+=(source/okf-conformance-*.tar.gz)
           fi
-          gh release upload "$TAG" "${assets[@]}" --clobber
+          # The workspace root is not a git checkout: source and tooling are
+          # subdirectories. gh cannot infer the repo from .git here.
+          gh release upload "$TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Generate Pages index
         env:
