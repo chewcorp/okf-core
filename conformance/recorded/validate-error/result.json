@@ -1,0 +1,16 @@
+{
+  "id": "validate-error",
+  "tier": "T1",
+  "fixture": "t1-invalid",
+  "argv": [
+    "validate",
+    "--config",
+    "{BUNDLE_ROOT}/okf-core.toml",
+    "--bundle",
+    "demo"
+  ],
+  "exit_code": 1,
+  "stdout": "stdout.txt",
+  "stderr": "stderr.txt",
+  "tree_after": null
+}

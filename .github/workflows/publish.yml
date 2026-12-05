@@ -33,10 +33,15 @@ jobs:
       - name: Build package
         run: python -m build
 
+      - name: Pack conformance corpus
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag_name }}
+        run: tar -czf "okf-conformance-${TAG}.tar.gz" -C conformance .
+
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload ${{ github.event.release.tag_name || inputs.tag_name }} dist/* --clobber
+        run: gh release upload ${{ github.event.release.tag_name || inputs.tag_name }} dist/* okf-conformance-*.tar.gz --clobber
 
       - name: Generate Pages index
         env:

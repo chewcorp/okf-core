@@ -107,8 +107,16 @@ _coverage-diff-windows:
     @git rev-parse --verify -q origin/main >nul 2>&1 & \
         if errorlevel 1 (echo no comparable base ^(origin/main unavailable or HEAD matches origin/main^); skipping coverage-diff) else (git diff --quiet origin/main -- >nul 2>&1 && (echo no comparable base ^(origin/main unavailable or HEAD matches origin/main^); skipping coverage-diff) || ({{python}} -m pytest --cov=okf_core --cov-branch --cov-report=xml && {{diff_cover}} coverage.xml --compare-branch=origin/main --fail-under=90))
 
+# Check the conformance corpus against the installed okf
+conformance: _require-venv
+    {{python}} scripts/conformance.py --check
+
+# Regenerate recorded conformance output from the installed okf
+conformance-write: _require-venv
+    {{python}} scripts/conformance.py --write
+
 # Run check + lint + test (local superset of CI; also lints scripts/)
-ci: check lint lint-actions check-readme-exports test coverage-diff
+ci: check lint lint-actions check-readme-exports test conformance coverage-diff
 
 # Run search benchmarks
 benchmark-search: _require-venv

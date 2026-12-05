@@ -1,0 +1,16 @@
+{
+  "bundle": "demo",
+  "broken_links": [
+    {
+      "source_concept_id": "notes/beta",
+      "source_path": "{BUNDLE_ROOT}/notes/beta.md",
+      "text": "missing page",
+      "target": "missing.md",
+      "title": null,
+      "target_path": "{BUNDLE_ROOT}/notes/missing.md",
+      "target_concept_id": "notes/missing"
+    }
+  ],
+  "problems": [],
+  "cache_problems": []
+}

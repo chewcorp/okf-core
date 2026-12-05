@@ -1,0 +1,1 @@
+Configuration error: Invalid OKF configuration in {BUNDLE_ROOT}/okf-core.toml: bundles.demo.not_a_real_key: Extra inputs are not permitted

@@ -1,0 +1,29 @@
+{
+  "bundle": "demo",
+  "seeds": [
+    "notes/alpha"
+  ],
+  "entries": [
+    {
+      "concept_id": "notes/alpha",
+      "path": "{BUNDLE_ROOT}/notes/alpha.md",
+      "title": "Alpha Note",
+      "selection_reason": "seed",
+      "graph_distance": 0,
+      "char_count": 152,
+      "content": "---\ntype: concept\ntitle: Alpha Note\ndescription: A small alpha concept for conformance.\n---\n\nAlpha discusses widgets and links to [Beta Note](beta.md).\n"
+    },
+    {
+      "concept_id": "notes/beta",
+      "path": "{BUNDLE_ROOT}/notes/beta.md",
+      "title": "Beta Note",
+      "selection_reason": "outbound-link",
+      "graph_distance": 1,
+      "char_count": 156,
+      "content": "---\ntype: concept\ntitle: Beta Note\ndescription: A beta concept that mentions widgets once.\n---\n\nBeta mentions widgets and has a [missing page](missing.md).\n"
+    }
+  ],
+  "omitted_concept_ids": [],
+  "problems": [],
+  "cache_problems": []
+}

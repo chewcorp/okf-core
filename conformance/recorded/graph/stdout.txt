@@ -1,0 +1,32 @@
+{
+  "bundle": "demo",
+  "concepts": [
+    "notes/alpha",
+    "notes/beta",
+    "notes/gamma"
+  ],
+  "links": [
+    {
+      "source_concept_id": "notes/alpha",
+      "source_path": "{BUNDLE_ROOT}/notes/alpha.md",
+      "text": "Beta Note",
+      "target": "beta.md",
+      "title": null,
+      "target_path": "{BUNDLE_ROOT}/notes/beta.md",
+      "target_concept_id": "notes/beta"
+    }
+  ],
+  "broken_links": [
+    {
+      "source_concept_id": "notes/beta",
+      "source_path": "{BUNDLE_ROOT}/notes/beta.md",
+      "text": "missing page",
+      "target": "missing.md",
+      "title": null,
+      "target_path": "{BUNDLE_ROOT}/notes/missing.md",
+      "target_concept_id": "notes/missing"
+    }
+  ],
+  "problems": [],
+  "cache_problems": []
+}

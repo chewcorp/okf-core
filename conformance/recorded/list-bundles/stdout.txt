@@ -1,0 +1,12 @@
+{
+  "config_path": "{BUNDLE_ROOT}/okf-core.toml",
+  "bundles": [
+    {
+      "name": "demo",
+      "bundle_root": "{BUNDLE_ROOT}",
+      "profile": null,
+      "okf_version": "0.3",
+      "source": null
+    }
+  ]
+}

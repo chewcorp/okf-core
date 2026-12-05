@@ -1,0 +1,5 @@
+{
+  "okf_core_version": "0.7.0",
+  "sqlite_version": "3.45.1",
+  "bundle_root_token": "{BUNDLE_ROOT}"
+}

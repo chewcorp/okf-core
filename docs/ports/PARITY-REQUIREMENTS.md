@@ -98,7 +98,10 @@ holds and okf-core stays the oracle:
   can consume the corpus without Python.
 
 okf-core regenerates the corpus on release. A port pins a corpus version, as
-consumers pin bundle-curation-skills.
+consumers pin bundle-curation-skills. The corpus and the runner contract are
+in `conformance/` (`conformance/README.md`). `scripts/conformance.py`
+regenerates the recorded output from the installed `okf`, and each release
+attaches `okf-conformance-<tag>.tar.gz` for a port to pin.
 
 ## 5. What the pipeline needs beyond parity
 

@@ -1,0 +1,13 @@
+{
+  "bundle": "demo",
+  "findings": {
+    "{BUNDLE_ROOT}/notes/missing-type.md": [
+      {
+        "severity": "error",
+        "message": "Missing required frontmatter field: type",
+        "field": "type",
+        "line": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "list-bundles-bad-config",
+  "tier": "T1",
+  "fixture": "t1-bad-config",
+  "argv": [
+    "list-bundles",
+    "--config",
+    "{BUNDLE_ROOT}/okf-core.toml"
+  ],
+  "exit_code": 2,
+  "stdout": "stdout.txt",
+  "stderr": "stderr.txt",
+  "tree_after": null
+}

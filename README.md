@@ -984,6 +984,17 @@ selection = select_link_suggestions(
 applied = apply_link_suggestions(bundle, selection.selected)
 ```
 
+## Conformance corpus
+
+okf-go, okf-rs, and okf-ts prove command parity against the corpus in `conformance/`. `conformance/README.md` is the runner contract: copy a fixture, run a binary, compare. It does not need Python. Comparison ignores object key order, keeps array order, matches findings on path and kind rather than message text, and accepts `score` and `pagerank` within 1e-6.
+
+```sh
+python scripts/conformance.py --check   # fail if the installed okf has drifted
+python scripts/conformance.py --write   # regenerate recorded output from okf
+```
+
+`stamp.json` names the okf-core version that recorded the corpus. A release attaches `okf-conformance-<tag>.tar.gz` so a port can pin that recording.
+
 ## Development Expectations
 
 All implementation work should be delivered through pull requests. Tests are mandatory for delivered behavior, and user-facing behavior changes must include README updates. Issues should stay open until their implementation PRs have been approved by a human and merged.

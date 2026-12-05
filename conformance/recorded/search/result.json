@@ -1,0 +1,19 @@
+{
+  "id": "search",
+  "tier": "T1",
+  "fixture": "t1-read",
+  "argv": [
+    "search",
+    "widgets",
+    "--config",
+    "{BUNDLE_ROOT}/okf-core.toml",
+    "--bundle",
+    "demo",
+    "--limit",
+    "10"
+  ],
+  "exit_code": 0,
+  "stdout": "stdout.txt",
+  "stderr": "stderr.txt",
+  "tree_after": null
+}

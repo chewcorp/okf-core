@@ -1,0 +1,20 @@
+{
+  "id": "context",
+  "tier": "T1",
+  "fixture": "t1-read",
+  "argv": [
+    "context",
+    "--config",
+    "{BUNDLE_ROOT}/okf-core.toml",
+    "--bundle",
+    "demo",
+    "--seed",
+    "notes/alpha",
+    "--depth",
+    "1"
+  ],
+  "exit_code": 0,
+  "stdout": "stdout.txt",
+  "stderr": "stderr.txt",
+  "tree_after": null
+}

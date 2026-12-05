@@ -97,3 +97,23 @@ jobs:
 
       - name: Gate coverage on PR-changed lines
         run: diff-cover coverage.xml --compare-branch=origin/${{ github.event.pull_request.base.ref }} --fail-under=90
+
+  # System Python on ubuntu-24.04 keeps SQLite FTS5 bm25 aligned with the
+  # search scores recorded in conformance/stamp.json. setup-python ships its
+  # own SQLite and can move those scores without an okf-core change.
+  conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install system Python tooling
+        run: sudo apt-get update && sudo apt-get install -y python3-venv python3-pip
+
+      - name: Install package
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -e .
+
+      - name: Check conformance corpus
+        run: .venv/bin/python scripts/conformance.py --check

@@ -1,0 +1,59 @@
+{
+  "bundle": "demo",
+  "concepts": [
+    {
+      "concept_id": "notes/alpha",
+      "path": "{BUNDLE_ROOT}/notes/alpha.md",
+      "type": "concept",
+      "title": "Alpha Note",
+      "description": "A small alpha concept for conformance.",
+      "fields": {},
+      "frontmatter": {
+        "type": "concept",
+        "title": "Alpha Note",
+        "description": "A small alpha concept for conformance."
+      },
+      "outbound_link_count": null,
+      "inbound_link_count": null,
+      "pagerank": null,
+      "content": null
+    },
+    {
+      "concept_id": "notes/beta",
+      "path": "{BUNDLE_ROOT}/notes/beta.md",
+      "type": "concept",
+      "title": "Beta Note",
+      "description": "A beta concept that mentions widgets once.",
+      "fields": {},
+      "frontmatter": {
+        "type": "concept",
+        "title": "Beta Note",
+        "description": "A beta concept that mentions widgets once."
+      },
+      "outbound_link_count": null,
+      "inbound_link_count": null,
+      "pagerank": null,
+      "content": null
+    },
+    {
+      "concept_id": "notes/gamma",
+      "path": "{BUNDLE_ROOT}/notes/gamma.md",
+      "type": "concept",
+      "title": "Gamma Note",
+      "description": "An orphan concept with no links.",
+      "fields": {},
+      "frontmatter": {
+        "type": "concept",
+        "title": "Gamma Note",
+        "description": "An orphan concept with no links."
+      },
+      "outbound_link_count": null,
+      "inbound_link_count": null,
+      "pagerank": null,
+      "content": null
+    }
+  ],
+  "problems": [],
+  "orphans": [],
+  "cache_problems": []
+}

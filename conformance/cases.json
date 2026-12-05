@@ -1,0 +1,115 @@
+{
+  "cases": [
+    {
+      "id": "list-bundles",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": ["list-bundles", "--config", "{BUNDLE_ROOT}/okf-core.toml"]
+    },
+    {
+      "id": "list-concepts",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": [
+        "list-concepts",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo"
+      ]
+    },
+    {
+      "id": "list-concepts-with-graph-counts",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": [
+        "list-concepts",
+        "--with-graph-counts",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo"
+      ]
+    },
+    {
+      "id": "validate",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": [
+        "validate",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo"
+      ]
+    },
+    {
+      "id": "graph",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": ["graph", "--config", "{BUNDLE_ROOT}/okf-core.toml", "--bundle", "demo"]
+    },
+    {
+      "id": "graph-broken",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": [
+        "graph",
+        "--broken",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo"
+      ]
+    },
+    {
+      "id": "search",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": [
+        "search",
+        "widgets",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo",
+        "--limit",
+        "10"
+      ]
+    },
+    {
+      "id": "context",
+      "tier": "T1",
+      "fixture": "t1-read",
+      "argv": [
+        "context",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo",
+        "--seed",
+        "notes/alpha",
+        "--depth",
+        "1"
+      ]
+    },
+    {
+      "id": "validate-error",
+      "tier": "T1",
+      "fixture": "t1-invalid",
+      "argv": [
+        "validate",
+        "--config",
+        "{BUNDLE_ROOT}/okf-core.toml",
+        "--bundle",
+        "demo"
+      ]
+    },
+    {
+      "id": "list-bundles-bad-config",
+      "tier": "T1",
+      "fixture": "t1-bad-config",
+      "argv": ["list-bundles", "--config", "{BUNDLE_ROOT}/okf-core.toml"]
+    }
+  ]
+}

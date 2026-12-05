@@ -4841,3 +4841,4 @@ def test_cli_orient_prints_guidance() -> None:
     assert "okf migrate-db --help" in result.stdout
     assert "[bundles.<name>.source]" in result.stdout
     assert "does not fetch or pin" in result.stdout
+    assert "conformance/README.md" in result.stdout

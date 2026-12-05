@@ -38,3 +38,6 @@ CLAUDE.md
 
 # Generated graph-report output
 wiki-graph-out/
+
+# Bundle cache created if a conformance fixture is run in place
+.okf-cache/

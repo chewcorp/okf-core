@@ -1,0 +1,27 @@
+{
+  "bundle": "demo",
+  "query": "widgets",
+  "results": [
+    {
+      "concept_id": "notes/beta",
+      "path": "{BUNDLE_ROOT}/notes/beta.md",
+      "title": "Beta Note",
+      "description": "A beta concept that mentions widgets once.",
+      "score": -1.3610798650168732e-06,
+      "snippets": [
+        "A beta concept that mentions [widgets] once."
+      ]
+    },
+    {
+      "concept_id": "notes/alpha",
+      "path": "{BUNDLE_ROOT}/notes/alpha.md",
+      "title": "Alpha Note",
+      "description": "A small alpha concept for conformance.",
+      "score": -1.0074937552039969e-06,
+      "snippets": [
+        "\nAlpha discusses [widgets] and links to [Beta Note](beta.md).\n"
+      ]
+    }
+  ],
+  "problems": []
+}
