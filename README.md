@@ -16,6 +16,8 @@ The target pattern is semi-opaque:
 
 ## Installation
 
+`okf-core` requires Python 3.10 or newer (`requires-python` in `pyproject.toml`).
+
 `okf-core` is distributed via a self-hosted PEP 503 simple index on GitHub Pages. It is not published on PyPI.
 
 **pip:**
