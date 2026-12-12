@@ -157,7 +157,11 @@
       }
       return;
     }
-    if (attr === "href" && (isMarkdown(resolved) || raw.endsWith("/") || resolved === "")) {
+    // parseRoute uses the trailing slash to select the directory index.
+    if (attr === "href" && resolved && href.endsWith("/")) {
+      resolved += "/";
+    }
+    if (attr === "href" && (isMarkdown(resolved) || resolved.endsWith("/") || resolved === "")) {
       el.setAttribute(attr, "#/" + encodeRoutePath(resolved) + frag);
     } else {
       el.setAttribute(attr, "/" + encodeRoutePath(resolved));
