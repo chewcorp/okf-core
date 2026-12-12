@@ -1,1 +1,1 @@
-Disposable CCP-1297 replay.
+Disposable CCP-1297 replay: review fix applied.
