@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `validate_bundle` and `okf validate` keep a concept's scan errors, including a missing or duplicate stable ID, when that concept also has profile findings. A warning no longer replaces the error, so the command exits 1. (CCP-1322)
 - `parse_log` and `okf validate` no longer mistake a leading thematic break before a heading for log frontmatter unless a key-shaped line appears before the next `---`. (CCP-1185)
 - Cached graph links preserve Markdown link titles. Existing caches need `okf migrate-db` to upgrade to schema version 2 and refresh their cached links on the next graph build. (CCP-1185)
 
