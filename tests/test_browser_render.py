@@ -133,6 +133,8 @@ _INDEX = """\
 
 * [Alpha Root Note](root-note.md) - the root
 * [Deep Note](deep/down/note.md) - nested
+* [Directory](deep/)
+* [Directory heading](deep/#deep-section)
 * [Update Log](log.md) - history
 """
 
@@ -377,6 +379,21 @@ def test_fragment_link_scrolls_to_heading(browser: Browser, project: Path) -> No
             ".getBoundingClientRect().top < window.innerHeight",
             timeout=10_000,
         )
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("label", "route"),
+    [("Directory", "#/deep/"), ("Directory heading", "#/deep/#deep-section")],
+)
+def test_directory_link_renders_index(
+    browser: Browser, project: Path, label: str, route: str
+) -> None:
+    with _running_server(project) as address:
+        page = _page(browser, address)
+        page.locator("article").get_by_role("link", name=label, exact=True).click()
+        page.wait_for_selector("article h1#deep-section")
+        assert page.url.endswith(route)
         page.close()
 
 

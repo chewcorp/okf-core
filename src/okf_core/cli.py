@@ -2138,7 +2138,8 @@ def serve_cmd(
     and paths outside the resolved bundle root are denied. Directories serve
     their permitted ``index.md``; there is no directory listing and no
     endpoint writes. Opening the printed ``/.okf/`` URL in a browser renders
-    the bundle through the packaged client-side adapter; every other path
+    the bundle through the packaged client-side adapter. Directory links
+    open the rendered index and preserve heading fragments. Every other path
     keeps serving raw permitted files. Exits ``1`` if the address cannot be
     bound.
     """
