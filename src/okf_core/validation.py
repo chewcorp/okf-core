@@ -51,6 +51,10 @@ def validate_bundle(
 ) -> dict[Path, tuple[ValidationFinding, ...]]:
     """Validate concept documents, index drift, and existing log.md files.
 
+    Scan problems are error findings on the problem's path. Concept findings
+    for that same path are appended, so a profile warning does not hide a
+    missing or duplicate stable ID.
+
     After concept and index-drift checks, every existing ``log.md`` matching
     the bundle's include globs and not excluded is checked for OKF v0.2 §9
     conformance. Date headings MUST be ISO 8601 ``YYYY-MM-DD`` calendar dates,
@@ -110,7 +114,7 @@ def validate_bundle(
         )
 
         if doc_findings:
-            findings[entry.path] = doc_findings
+            findings[entry.path] = findings.get(entry.path, ()) + doc_findings
 
     for index_path, drift_findings in _index_drift_findings_by_path(
         bundle, manifest, profile, config.taxonomy

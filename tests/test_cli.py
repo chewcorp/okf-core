@@ -534,6 +534,54 @@ profile = "strict"
     assert any("status" in f["message"] for f in data["findings"][path_key])
 
 
+def test_validate_profile_warning_keeps_missing_stable_id_error(
+    tmp_path: Path,
+) -> None:
+    """A profile warning on a concept must not replace that concept's
+    stable-ID scan error. Both findings are reported and validate exits 1."""
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f"""
+[profiles.strict]
+optional_frontmatter = []
+
+[bundles.default]
+bundle_root = "{tmp_path}"
+profile = "strict"
+stable_id_field = "id"
+""".strip(),
+        encoding="utf-8",
+    )
+    concept = tmp_path / "note.md"
+    concept.write_text(
+        "---\ntype: concept\ncustom_field: extra\n---\nBody\n",
+        encoding="utf-8",
+    )
+
+    result = _runner().invoke(cli, ["validate", "--config", str(config_path)])
+
+    assert result.exit_code == 1
+    reported = json.loads(result.stdout)["findings"][str(concept)]
+    assert reported == [
+        {
+            "severity": "error",
+            "message": (
+                "Scan error (stable-id-missing): "
+                "Missing required stable ID field 'id'"
+            ),
+            "field": None,
+            "line": None,
+        },
+        {
+            "severity": "warning",
+            "message": "Unknown frontmatter field: custom_field",
+            "field": "custom_field",
+            "line": None,
+        },
+    ]
+    assert "1 errors, 1 warnings" in result.stderr
+
+
 def test_validate_config_error_exits_2(tmp_path: Path) -> None:
     config_path = tmp_path / "bad.toml"
     config_path.write_text("[defaults]\nunknown = true\n", encoding="utf-8")
