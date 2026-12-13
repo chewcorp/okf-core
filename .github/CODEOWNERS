@@ -1,0 +1,4 @@
+# Russell is requested as reviewer on every PR opened by another identity
+# (Devin, bots), so kitchen PRs show in his review queue. Not a merge gate:
+# the org ruleset does not require code-owner review.
+* @xchewtoyx
