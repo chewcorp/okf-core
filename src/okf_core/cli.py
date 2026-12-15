@@ -769,6 +769,20 @@ def unlinked_mentions_cmd(
     )
 
 
+def _parse_frontmatter_filters(
+    _ctx: click.Context, param: click.Parameter, values: tuple[str, ...]
+) -> tuple[tuple[str, str], ...]:
+    pairs = []
+    for raw in values:
+        key, sep, value = raw.partition("=")
+        if not sep or not key.strip():
+            raise click.BadParameter(
+                f"expected KEY=VALUE, got {raw!r}", param_hint=f"--{param.name}"
+            )
+        pairs.append((key.strip(), value.strip()))
+    return tuple(pairs)
+
+
 @cli.command("context")
 @click.option(
     "--config",
@@ -815,6 +829,24 @@ def unlinked_mentions_cmd(
     metavar="N",
     help="Approximate character budget for included content.",
 )
+@click.option(
+    "--where",
+    "where",
+    multiple=True,
+    callback=_parse_frontmatter_filters,
+    metavar="KEY=VALUE",
+    help="Keep only graph-expanded concepts whose frontmatter KEY equals VALUE "
+    "(any item, for a list). Repeat to require all. Seeds are always kept.",
+)
+@click.option(
+    "--exclude",
+    "exclude",
+    multiple=True,
+    callback=_parse_frontmatter_filters,
+    metavar="KEY=VALUE",
+    help="Drop graph-expanded concepts whose frontmatter KEY equals VALUE. "
+    "Repeat to drop any match. Seeds are always kept.",
+)
 def context_cmd(
     config_path: str | None,
     bundle_name: str,
@@ -822,6 +854,8 @@ def context_cmd(
     depth: int,
     direction: str,
     budget_chars: int | None,
+    where: tuple[tuple[str, str], ...],
+    exclude: tuple[tuple[str, str], ...],
 ) -> None:
     """Build a deterministic context pack from seed concept IDs.
 
@@ -836,6 +870,8 @@ def context_cmd(
         depth=depth,
         direction=cast(Literal["outbound", "inbound", "both"], direction),
         budget_chars=budget_chars,
+        where=where,
+        exclude=exclude,
     )
 
     result = {
@@ -843,6 +879,7 @@ def context_cmd(
         "seeds": list(pack.seeds),
         "entries": [_context_entry_dict(entry) for entry in pack.entries],
         "omitted_concept_ids": list(pack.omitted_concept_ids),
+        "filtered_concept_ids": list(pack.filtered_concept_ids),
         "problems": [_context_problem_dict(problem) for problem in pack.problems],
         "cache_problems": [_cache_problem_dict(p) for p in pack.cache_problems],
     }
@@ -850,7 +887,7 @@ def context_cmd(
     click.echo(
         f"Built context pack for bundle {bundle.name!r}: "
         f"{len(pack.entries)} entries, {len(pack.omitted_concept_ids)} omitted, "
-        f"{len(pack.problems)} problems",
+        f"{len(pack.filtered_concept_ids)} filtered, {len(pack.problems)} problems",
         err=True,
     )
     _echo_cache_problems(bundle.name, pack.cache_problems)

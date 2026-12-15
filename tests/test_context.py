@@ -8,7 +8,7 @@ from types import MappingProxyType
 import pytest
 
 from okf_core import BundleConfig, BundleGraph, build_bundle_graph
-from okf_core.context import build_context_pack
+from okf_core.context import ContextPack, build_context_pack
 from okf_core.manifest import ConceptManifestEntry
 
 
@@ -428,6 +428,177 @@ def test_budget_stops_at_first_over_budget_entry(tmp_path: Path) -> None:
     assert "c" in pack.omitted_concept_ids
 
 
+def _write_status_bundle(root: Path) -> None:
+    """Seed `hub` links to active, archived, untagged and a tagged-list concept."""
+    _write_concept(
+        root / "hub.md",
+        title="Hub",
+        extra="status: archived\n",
+        body="[A](active.md) [R](archived.md) [N](none.md) [T](tagged.md)\n",
+    )
+    _write_concept(root / "active.md", title="Active", extra="status: active\n")
+    _write_concept(root / "archived.md", title="Old", extra="status: archived\n")
+    _write_concept(root / "none.md", title="None")
+    _write_concept(
+        root / "tagged.md", title="Tagged", extra="status: active\ntags: [x, y]\n"
+    )
+
+
+def _ids(pack: ContextPack) -> list[str]:
+    return [e.concept_id for e in pack.entries]
+
+
+def test_exclude_drops_matching_neighbour(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_status_bundle(root)
+
+    pack = build_context_pack(_bundle(root), ["hub"], exclude=[("status", "archived")])
+
+    assert _ids(pack) == ["hub", "active", "none", "tagged"]
+    assert pack.filtered_concept_ids == ("archived",)
+    assert pack.omitted_concept_ids == ()
+
+
+def test_where_keeps_only_matching_neighbours(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_status_bundle(root)
+
+    pack = build_context_pack(_bundle(root), ["hub"], where=[("status", "active")])
+
+    assert _ids(pack) == ["hub", "active", "tagged"]
+    assert pack.filtered_concept_ids == ("archived", "none")
+
+
+def test_seed_is_kept_even_when_filtered_out(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_status_bundle(root)
+
+    pack = build_context_pack(
+        _bundle(root), ["hub"], depth=0, exclude=[("status", "archived")]
+    )
+
+    assert _ids(pack) == ["hub"]
+    assert pack.filtered_concept_ids == ()
+
+
+@pytest.mark.parametrize(
+    ("where", "expected"),
+    [
+        ([("tags", "y")], ["hub", "tagged"]),
+        ([("status", "active"), ("tags", "x")], ["hub", "tagged"]),
+        ([("status", "active"), ("tags", "z")], ["hub"]),
+        ([("missing", "")], ["hub"]),
+    ],
+)
+def test_where_list_items_and_all_pairs(
+    tmp_path: Path, where: list[tuple[str, str]], expected: list[str]
+) -> None:
+    root = tmp_path / "docs"
+    _write_status_bundle(root)
+
+    pack = build_context_pack(_bundle(root), ["hub"], where=where)
+
+    assert _ids(pack) == expected
+
+
+def test_exclude_any_pair_drops(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_status_bundle(root)
+
+    pack = build_context_pack(
+        _bundle(root),
+        ["hub"],
+        exclude=[("status", "archived"), ("tags", "x")],
+    )
+
+    assert _ids(pack) == ["hub", "active", "none"]
+
+
+def test_yaml_set_items_match_like_a_list(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(root / "b.md", title="B", extra="tags: !!set {internal: null}\n")
+
+    pack = build_context_pack(_bundle(root), ["a"], exclude=[("tags", "internal")])
+
+    assert _ids(pack) == ["a"]
+    assert pack.filtered_concept_ids == ("b",)
+
+
+def test_boolean_frontmatter_matches_yaml_spelling(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(root / "b.md", title="B", extra="draft: true\n")
+
+    pack = build_context_pack(_bundle(root), ["a"], exclude=[("draft", "true")])
+
+    assert _ids(pack) == ["a"]
+    assert pack.filtered_concept_ids == ("b",)
+
+
+def test_null_frontmatter_matches_yaml_spelling(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(root / "b.md", title="B", extra="owner:\n")
+
+    assert _ids(
+        build_context_pack(_bundle(root), ["a"], where=[("owner", "None")])
+    ) == ["a"]
+    assert _ids(
+        build_context_pack(_bundle(root), ["a"], where=[("owner", "null")])
+    ) == ["a", "b"]
+
+
+def test_filtered_concept_still_traversed(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(
+        root / "b.md", title="B", extra="status: archived\n", body="[C](c.md)\n"
+    )
+    _write_concept(root / "c.md", title="C")
+
+    pack = build_context_pack(
+        _bundle(root),
+        ["a"],
+        depth=2,
+        direction="outbound",
+        exclude=[("status", "archived")],
+    )
+
+    assert _ids(pack) == ["a", "c"]
+
+
+def test_filter_runs_before_budget(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md) [C](c.md)\n")
+    _write_concept(root / "b.md", title="B", extra="status: archived\n", body="X" * 500)
+    _write_concept(root / "c.md", title="C")
+    budget = sum(len((root / n).read_text(encoding="utf-8")) for n in ("a.md", "c.md"))
+
+    pack = build_context_pack(
+        _bundle(root), ["a"], budget_chars=budget, exclude=[("status", "archived")]
+    )
+
+    assert _ids(pack) == ["a", "c"]
+    assert pack.omitted_concept_ids == ()
+
+
+def test_empty_where_key_raises_value_error(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A")
+
+    with pytest.raises(ValueError, match="non-empty"):
+        build_context_pack(_bundle(root), ["a"], where=[("", "x")])
+
+
+def test_empty_exclude_key_raises_value_error(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A")
+
+    with pytest.raises(ValueError, match="non-empty"):
+        build_context_pack(_bundle(root), ["a"], exclude=[("", "x")])
+
+
 def _bundle(root: Path) -> BundleConfig:
     return BundleConfig(
         name="docs",
@@ -444,10 +615,11 @@ def _write_concept(
     *,
     title: str = "Concept",
     body: str = "Body.\n",
+    extra: str = "",
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f"---\ntype: concept\ntitle: {title}\n---\n{body}",
+        f"---\ntype: concept\ntitle: {title}\n{extra}---\n{body}",
         encoding="utf-8",
         newline="\n",
     )
