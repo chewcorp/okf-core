@@ -514,6 +514,17 @@ def test_exclude_any_pair_drops(tmp_path: Path) -> None:
     assert _ids(pack) == ["hub", "active", "none"]
 
 
+def test_yaml_set_items_match_like_a_list(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(root / "b.md", title="B", extra="tags: !!set {internal: null}\n")
+
+    pack = build_context_pack(_bundle(root), ["a"], exclude=[("tags", "internal")])
+
+    assert _ids(pack) == ["a"]
+    assert pack.filtered_concept_ids == ("b",)
+
+
 def test_boolean_frontmatter_matches_yaml_spelling(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
@@ -523,6 +534,19 @@ def test_boolean_frontmatter_matches_yaml_spelling(tmp_path: Path) -> None:
 
     assert _ids(pack) == ["a"]
     assert pack.filtered_concept_ids == ("b",)
+
+
+def test_null_frontmatter_matches_yaml_spelling(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(root / "b.md", title="B", extra="owner:\n")
+
+    assert _ids(
+        build_context_pack(_bundle(root), ["a"], where=[("owner", "None")])
+    ) == ["a"]
+    assert _ids(
+        build_context_pack(_bundle(root), ["a"], where=[("owner", "null")])
+    ) == ["a", "b"]
 
 
 def test_filtered_concept_still_traversed(tmp_path: Path) -> None:

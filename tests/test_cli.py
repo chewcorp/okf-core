@@ -1285,7 +1285,12 @@ def _write_filter_bundle(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    "flags", [["--exclude", "status=archived"], ["--where", "status=active"]]
+    "flags",
+    [
+        ["--exclude", "status=archived"],
+        ["--where", "status=active"],
+        ["--where", " status = active "],
+    ],
 )
 def test_context_frontmatter_filters(tmp_path: Path, flags: list[str]) -> None:
     config_path = _write_filter_bundle(tmp_path)

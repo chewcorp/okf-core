@@ -86,7 +86,7 @@ def build_context_pack(
     to graph-expanded concepts before budget trimming; seeds are always kept.
     A concept stays only if it matches every ``where`` pair and no ``exclude``
     pair.  A pair matches when the frontmatter field equals ``value`` as text
-    (booleans as ``true``/``false``), or, for a list field, when any item
+    (booleans as ``true``/``false``, null as ``null``), or, for a list or set field, when any item
     does.  A missing field never matches.  Filtering does not change graph
     traversal: a filtered concept's neighbours are still discovered through
     it.  Dropped concepts are reported in ``filtered_concept_ids``.
@@ -245,12 +245,14 @@ def _field_matches(frontmatter: Mapping[str, object], key: str, value: str) -> b
     if key not in frontmatter:
         return False
     raw = frontmatter[key]
-    items = raw if isinstance(raw, (list, tuple)) else (raw,)
+    items = raw if isinstance(raw, (list, tuple, set, frozenset)) else (raw,)
     return any(_as_text(item) == value for item in items)
 
 
 def _as_text(item: object) -> str:
-    # YAML spells booleans lowercase; str(True) would not match "true".
+    # Match YAML spelling: str(True) is "True" and str(None) is "None".
+    if item is None:
+        return "null"
     return str(item).lower() if isinstance(item, bool) else str(item)
 
 

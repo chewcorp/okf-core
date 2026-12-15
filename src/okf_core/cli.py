@@ -779,7 +779,7 @@ def _parse_frontmatter_filters(
             raise click.BadParameter(
                 f"expected KEY=VALUE, got {raw!r}", param_hint=f"--{param.name}"
             )
-        pairs.append((key.strip(), value))
+        pairs.append((key.strip(), value.strip()))
     return tuple(pairs)
 
 
