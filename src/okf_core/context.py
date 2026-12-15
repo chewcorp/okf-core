@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -44,6 +44,9 @@ class ContextPack:
     ``cache_problems`` is the underlying graph's report that the bundle's
     SQLite cache was skipped (see ``BundleGraph.cache_problems``); it is not a
     pack problem because the pack itself was built completely from disk.
+
+    ``filtered_concept_ids`` lists graph-expanded concepts dropped by the
+    ``where``/``exclude`` frontmatter filters, in pack order.
     """
 
     bundle_name: str
@@ -52,6 +55,7 @@ class ContextPack:
     omitted_concept_ids: tuple[str, ...]
     problems: tuple[ContextPackProblem, ...]
     cache_problems: tuple[CacheProblem, ...] = ()
+    filtered_concept_ids: tuple[str, ...] = ()
 
 
 def build_context_pack(
@@ -62,6 +66,8 @@ def build_context_pack(
     depth: int = 1,
     direction: Literal["outbound", "inbound", "both"] = "both",
     budget_chars: int | None = None,
+    where: Sequence[tuple[str, str]] = (),
+    exclude: Sequence[tuple[str, str]] = (),
 ) -> ContextPack:
     """Build a deterministic context pack from seed concept IDs.
 
@@ -76,6 +82,15 @@ def build_context_pack(
     omissions and read errors are reported via ``omitted_concept_ids``;
     read errors are also reported in ``problems``.
 
+    ``where`` and ``exclude`` are ``(key, value)`` frontmatter filters applied
+    to graph-expanded concepts before budget trimming; seeds are always kept.
+    A concept stays only if it matches every ``where`` pair and no ``exclude``
+    pair.  A pair matches when the frontmatter field equals ``value`` as text
+    (booleans as ``true``/``false``), or, for a list field, when any item
+    does.  A missing field never matches.  Filtering does not change graph
+    traversal: a filtered concept's neighbours are still discovered through
+    it.  Dropped concepts are reported in ``filtered_concept_ids``.
+
     Concept content comes from ``ConceptManifestEntry.content`` so scanned
     entries reuse the manifest's raw Markdown snapshot instead of rereading.
     """
@@ -85,6 +100,8 @@ def build_context_pack(
         raise ValueError("budget_chars must be non-negative")
     if direction not in {"outbound", "inbound", "both"}:
         raise ValueError("direction must be 'outbound', 'inbound', or 'both'")
+    if any(not key for key, _ in (*where, *exclude)):
+        raise ValueError("frontmatter filter keys must be non-empty")
 
     resolved_graph = graph if graph is not None else build_bundle_graph(bundle)
     concept_index = {c.concept_id: c for c in resolved_graph.concepts}
@@ -101,6 +118,10 @@ def build_context_pack(
         discovered.keys(), key=lambda cid: _sort_key(cid, discovered, seed_order)
     )
 
+    ordered_ids, filtered = _filter_by_frontmatter(
+        ordered_ids, discovered, concept_index, where, exclude
+    )
+
     entries, omitted, read_error_problems = _assemble_entries(
         ordered_ids, discovered, concept_index, budget_chars
     )
@@ -113,6 +134,7 @@ def build_context_pack(
         omitted_concept_ids=tuple(omitted),
         problems=tuple(problems),
         cache_problems=resolved_graph.cache_problems,
+        filtered_concept_ids=tuple(filtered),
     )
 
 
@@ -197,6 +219,39 @@ def _expand_from_seeds(
         frontier = sorted(next_frontier)
 
     return discovered, seed_order
+
+
+def _filter_by_frontmatter(
+    ordered_ids: list[str],
+    discovered: dict[str, tuple[int, Literal["seed", "outbound-link", "backlink"]]],
+    concept_index: dict[str, ConceptManifestEntry],
+    where: Sequence[tuple[str, str]],
+    exclude: Sequence[tuple[str, str]],
+) -> tuple[list[str], list[str]]:
+    """Split ordered_ids into (kept, filtered); seeds are always kept."""
+    kept: list[str] = []
+    filtered: list[str] = []
+    for concept_id in ordered_ids:
+        frontmatter = concept_index[concept_id].frontmatter
+        keep = discovered[concept_id][1] == "seed" or (
+            all(_field_matches(frontmatter, k, v) for k, v in where)
+            and not any(_field_matches(frontmatter, k, v) for k, v in exclude)
+        )
+        (kept if keep else filtered).append(concept_id)
+    return kept, filtered
+
+
+def _field_matches(frontmatter: Mapping[str, object], key: str, value: str) -> bool:
+    if key not in frontmatter:
+        return False
+    raw = frontmatter[key]
+    items = raw if isinstance(raw, (list, tuple)) else (raw,)
+    return any(_as_text(item) == value for item in items)
+
+
+def _as_text(item: object) -> str:
+    # YAML spells booleans lowercase; str(True) would not match "true".
+    return str(item).lower() if isinstance(item, bool) else str(item)
 
 
 def _assemble_entries(

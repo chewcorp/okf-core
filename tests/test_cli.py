@@ -1266,6 +1266,54 @@ def test_context_seed_only_emits_json_pack(tmp_path: Path) -> None:
     assert entry["char_count"] == len(entry["content"])
 
 
+def _write_filter_bundle(tmp_path: Path) -> Path:
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f'[defaults]\nbundle_root = "{tmp_path}"\n', encoding="utf-8"
+    )
+    (tmp_path / "a.md").write_text(
+        "---\ntype: concept\ntitle: A\n---\nSee [B](b.md) and [C](c.md).\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "b.md").write_text(
+        "---\ntype: concept\ntitle: B\nstatus: archived\n---\nB\n", encoding="utf-8"
+    )
+    (tmp_path / "c.md").write_text(
+        "---\ntype: concept\ntitle: C\nstatus: active\n---\nC\n", encoding="utf-8"
+    )
+    return config_path
+
+
+@pytest.mark.parametrize(
+    "flags", [["--exclude", "status=archived"], ["--where", "status=active"]]
+)
+def test_context_frontmatter_filters(tmp_path: Path, flags: list[str]) -> None:
+    config_path = _write_filter_bundle(tmp_path)
+
+    result = _runner().invoke(
+        cli, ["context", "--config", str(config_path), "--seed", "a", *flags]
+    )
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert [entry["concept_id"] for entry in data["entries"]] == ["a", "c"]
+    assert data["filtered_concept_ids"] == ["b"]
+    assert "1 filtered" in result.stderr
+
+
+@pytest.mark.parametrize("bad", ["status", "=archived", " =x"])
+@pytest.mark.parametrize("flag", ["--where", "--exclude"])
+def test_context_rejects_malformed_filter(tmp_path: Path, flag: str, bad: str) -> None:
+    config_path = _write_filter_bundle(tmp_path)
+
+    result = _runner().invoke(
+        cli, ["context", "--config", str(config_path), "--seed", "a", flag, bad]
+    )
+
+    assert result.exit_code == 2
+    assert "expected KEY=VALUE" in result.output
+
+
 def test_context_outbound_expansion(tmp_path: Path) -> None:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(
