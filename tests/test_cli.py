@@ -4929,6 +4929,7 @@ def test_cli_orient_prints_guidance() -> None:
     assert "okf list-concepts" in result.stdout
     assert "okf --help" in result.stdout
     assert "okf unlinked-mentions --help" in result.stdout
+    assert "okf context --help" in result.stdout
     assert "--bundle" in result.stdout
     assert "--output" in result.stdout
     assert "--json" in result.stdout
