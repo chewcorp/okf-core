@@ -526,3 +526,51 @@ def test_encoded_source_link_resolves(browser: Browser, project: Path) -> None:
         page.click("#fm-sources >> text=Odd source file")
         page.wait_for_selector("article:has-text('Odd Name')", timeout=10_000)
         page.close()
+
+
+def test_late_page_response_does_not_replace_newer_page(
+    browser: Browser, project: Path
+) -> None:
+    """A response for a page already left must not replace the page now shown."""
+    with _running_server(project) as address:
+        page = browser.new_page()
+        held: list[Any] = []
+        released = False
+
+        def hold_page_a(route: Any) -> None:
+            held.append(route)
+
+        def release_page_a() -> None:
+            nonlocal released
+            if held and not released:
+                released = True
+                held[0].continue_()
+
+        page.route("**/sibling.md", hold_page_a)
+        try:
+            page.goto(f"http://{address}/.okf/")
+            page.wait_for_selector("article h1", timeout=15_000)
+            with page.expect_request("**/sibling.md"):
+                page.evaluate("location.hash = '#/sibling.md'")
+            for _ in range(50):
+                if held:
+                    break
+                page.wait_for_timeout(20)
+            assert held, "page A request was not held"
+            page.evaluate("location.hash = '#/root-note.md'")
+            page.wait_for_selector("#fm-head h1", timeout=10_000)
+            assert page.inner_text("#fm-head h1") == "Alpha Root Note"
+            with page.expect_response("**/sibling.md") as response_info:
+                release_page_a()
+            response_info.value.finished()
+            page.evaluate(
+                "() => new Promise((resolve) => {"
+                " requestAnimationFrame(() => requestAnimationFrame(resolve));"
+                "})"
+            )
+            assert page.inner_text("#fm-head h1") == "Alpha Root Note"
+            assert "Sibling Note" not in page.inner_text("article")
+            assert page.url.endswith("#/root-note.md")
+        finally:
+            release_page_a()
+            page.close()

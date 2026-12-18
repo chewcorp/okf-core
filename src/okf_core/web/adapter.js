@@ -370,7 +370,10 @@
     statusBox.appendChild(p);
   }
 
+  var renderSeq = 0; // a newer render makes older responses stale
+
   function render() {
+    var seq = ++renderSeq;
     var route = parseRoute();
     statusBox.hidden = true;
     if (route === null) {
@@ -384,6 +387,9 @@
     }
     fetch("/" + encodeRoutePath(route.path), { cache: "no-store" })
       .then(function (res) {
+        if (seq !== renderSeq) {
+          return null;
+        }
         if (!res.ok) {
           showStatus(
             "Not available",
@@ -395,7 +401,7 @@
         return res.text();
       })
       .then(function (text) {
-        if (text === null) {
+        if (text === null || seq !== renderSeq) {
           return;
         }
         content.textContent = "";
@@ -428,7 +434,9 @@
         }
       })
       .catch(function (err) {
-        showStatus("Fetch failed", String(err));
+        if (seq === renderSeq) {
+          showStatus("Fetch failed", String(err));
+        }
       });
   }
 

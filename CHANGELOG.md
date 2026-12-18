@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The `okf serve` viewer drops a page response that arrives after a newer navigation, so a slow page cannot replace the one the URL now points to. (CCP-1360)
 - The `okf serve` viewer opens directory links and their heading fragments in the rendered directory index. (CCP-1300)
 - `validate_bundle` and `okf validate` keep a concept's scan errors, including a missing or duplicate stable ID, when that concept also has profile findings. A warning no longer replaces the error, so the command exits 1. (CCP-1322)
 - `parse_log` and `okf validate` no longer mistake a leading thematic break before a heading for log frontmatter unless a key-shaped line appears before the next `---`. (CCP-1185)
