@@ -24,7 +24,7 @@ playwright_sync = pytest.importorskip(
 )
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, Page, Playwright
+    from playwright.sync_api import Browser, Page, Playwright, Route
 
 from okf_core.config import load_config
 from okf_core.serve import create_server
@@ -413,6 +413,32 @@ def test_broken_link_marked_and_site_survives(browser: Browser, project: Path) -
         assert "a missing note" in broken.first.inner_text()
         assert "Alpha Root Note" in page.inner_text("article")
         page.close()
+
+
+@pytest.mark.parametrize("failure", ["network", "http", "invalid-json", "non-array"])
+def test_manifest_retries_on_navigation(
+    browser: Browser, project: Path, failure: str
+) -> None:
+    def fail_first(route: Route) -> None:
+        if failure == "network":
+            route.abort()
+        elif failure == "http":
+            route.fulfill(status=503)
+        else:
+            route.fulfill(body="{" if failure == "invalid-json" else "{}")
+
+    with _running_server(project) as address, browser.new_page() as page:
+        page.route("**/.okf/files.json", fail_first, times=1)
+        with page.expect_console_message(
+            predicate=lambda msg: "permitted-files manifest unavailable" in msg.text
+        ):
+            page.goto(f"http://{address}/.okf/")
+
+        with page.expect_response("**/.okf/files.json", timeout=5000) as retry:
+            page.click("#nav a[href='#/root-note.md']")
+        assert retry.value.ok
+        page.wait_for_selector("article a.okf-broken[href='#/not-here.md']")
+        assert page.locator("article a.okf-broken").count() == 1
 
 
 def test_mermaid_fence_renders_svg(browser: Browser, project: Path) -> None:

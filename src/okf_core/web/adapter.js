@@ -286,7 +286,7 @@
    * denied, instead of issuing a HEAD request per link. */
   function permittedFiles() {
     if (!filesPromise) {
-      filesPromise = fetch("/.okf/files.json", { cache: "no-store" })
+      var request = fetch("/.okf/files.json", { cache: "no-store" })
         .then(function (res) {
           return res.ok ? res.json() : null;
         })
@@ -296,6 +296,13 @@
         .catch(function () {
           return null;
         });
+      filesPromise = request;
+      request.then(function (files) {
+        // Refresh may already have started a newer request.
+        if (!files && filesPromise === request) {
+          filesPromise = null;
+        }
+      });
     }
     return filesPromise;
   }

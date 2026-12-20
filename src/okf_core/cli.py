@@ -2176,9 +2176,10 @@ def serve_cmd(
     their permitted ``index.md``; there is no directory listing and no
     endpoint writes. Opening the printed ``/.okf/`` URL in a browser renders
     the bundle through the packaged client-side adapter. Directory links
-    open the rendered index and preserve heading fragments. Every other path
-    keeps serving raw permitted files. Exits ``1`` if the address cannot be
-    bound.
+    open the rendered index and preserve heading fragments. If the link
+    manifest fails to load, the viewer retries on the next Markdown page.
+    Every other path keeps serving raw permitted files. Exits ``1`` if the
+    address cannot be bound.
     """
     cfg, bundle = _load(config_path, bundle_name)
     try:
