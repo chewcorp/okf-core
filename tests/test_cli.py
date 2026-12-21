@@ -1338,6 +1338,44 @@ def test_context_skip_section_preserves_other_routes(
     ] == expected
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("## **Deep Dive**\n[B](b.md)", ["a"]),
+        ("## *Deep Dive*\n[B](b.md)", ["a"]),
+        ("## `Deep Dive`\n[B](b.md)", ["a"]),
+        ("> ## Deep Dive\n> [B](b.md)\n\n[C](c.md)", ["a", "c"]),
+        ("## Deep Dive\n- ## Related\n  [B](b.md)\n\n[C](c.md)", ["a", "b"]),
+        ("## Deep Dive\n[B](b.md)\n## Background\n[B](b.md)", ["a", "b"]),
+        (
+            "## Deep Dive\n[B](b.md)\n## Related\n| A |\n|---|\n| x | [B](b.md) |",
+            ["a", "b"],
+        ),
+    ],
+)
+def test_context_section_boundaries(
+    tmp_path: Path, body: str, expected: list[str]
+) -> None:
+    config = _write_filter_bundle(tmp_path)
+    (tmp_path / "a.md").write_text(
+        "---\ntype: concept\n---\n" + body + "\n", encoding="utf-8"
+    )
+    result = _runner().invoke(
+        cli,
+        [
+            "context",
+            "--config",
+            str(config),
+            "--seed",
+            "a",
+            "--skip-section",
+            "Deep Dive",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert [e["concept_id"] for e in json.loads(result.stdout)["entries"]] == expected
+
+
 def _write_filter_bundle(tmp_path: Path) -> Path:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(

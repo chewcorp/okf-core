@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 
@@ -9,6 +10,7 @@ import pytest
 
 from okf_core import BundleConfig, BundleGraph, build_bundle_graph
 from okf_core.context import ContextPack, build_context_pack
+from okf_core.graph import skipped_section_targets
 from okf_core.manifest import ConceptManifestEntry
 
 
@@ -390,6 +392,56 @@ def test_uncached_unicode_decode_error_concept_in_omitted_and_problems(
 
     assert "bad" in pack.omitted_concept_ids
     assert any(p.kind == "read-error" and p.concept_id == "bad" for p in pack.problems)
+
+
+def test_section_skip_keeps_unicode_frontmatter_route(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "café.md", title="Café")
+    (root / "a.md").write_text(
+        "---\ntype: concept\nresource: café.md\n---\n## Deep Dive\n[Café](café.md)\n",
+        encoding="utf-8",
+    )
+    bundle = _bundle(root)
+    graph = build_bundle_graph(bundle)
+    source = next(c for c in graph.concepts if c.concept_id == "a")
+    assert skipped_section_targets(source, {"Deep Dive"}) == set()
+    assert _ids(
+        build_context_pack(bundle, ["a"], graph=graph, skip_sections=["Deep Dive"])
+    ) == ["a", "café"]
+
+
+@pytest.mark.parametrize(
+    ("seed", "depth", "expected", "errors"),
+    [
+        ("target", 0, ["target"], []),
+        ("other", 1, ["other"], []),
+        ("target", 1, ["target"], ["source"]),
+        ("source", 1, [], ["source"]),
+    ],
+)
+def test_section_skip_uncached_source(
+    tmp_path: Path, seed: str, depth: int, expected: list[str], errors: list[str]
+) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "source.md", title="Source", body="[Target](target.md)\n")
+    _write_concept(root / "target.md", title="Target")
+    _write_concept(root / "other.md", title="Other")
+    bundle = _bundle(root)
+    graph = build_bundle_graph(bundle)
+    graph = replace(
+        graph,
+        concepts=tuple(
+            _uncached_entry(c.concept_id, c.path, root) for c in graph.concepts
+        ),
+    )
+    (root / "source.md").unlink()
+    pack = build_context_pack(
+        bundle, [seed], graph=graph, depth=depth, skip_sections=["Deep Dive"]
+    )
+    assert _ids(pack) == expected
+    assert [(p.kind, p.concept_id) for p in pack.problems] == [
+        ("read-error", source) for source in errors
+    ]
 
 
 def test_uncached_read_error_concept_in_omitted_and_problems(tmp_path: Path) -> None:

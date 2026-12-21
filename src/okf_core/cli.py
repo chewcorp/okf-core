@@ -852,7 +852,7 @@ def _parse_frontmatter_filters(
     "skip_sections",
     multiple=True,
     metavar="NAME",
-    help="Skip links under a level-2 heading with this exact name during expansion. Repeat to skip multiple sections.",
+    help="Skip links under a level-2 heading with this exact text during expansion. Repeat to skip multiple sections.",
 )
 def context_cmd(
     config_path: str | None,
