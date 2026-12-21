@@ -10,7 +10,12 @@ from typing import Literal
 
 from okf_core.cache_db import CacheProblem
 from okf_core.config import BundleConfig
-from okf_core.graph import BundleGraph, ConceptLink, build_bundle_graph
+from okf_core.graph import (
+    BundleGraph,
+    ConceptLink,
+    build_bundle_graph,
+    skipped_section_targets,
+)
 from okf_core.manifest import ConceptManifestEntry
 
 
@@ -68,6 +73,7 @@ def build_context_pack(
     budget_chars: int | None = None,
     where: Sequence[tuple[str, str]] = (),
     exclude: Sequence[tuple[str, str]] = (),
+    skip_sections: Sequence[str] = (),
 ) -> ContextPack:
     """Build a deterministic context pack from seed concept IDs.
 
@@ -81,6 +87,9 @@ def build_context_pack(
     Problems are returned for unknown seeds and file-read errors.  Budget
     omissions and read errors are reported via ``omitted_concept_ids``;
     read errors are also reported in ``problems``.
+
+    ``skip_sections`` excludes links under exactly matching level-2 headings
+    from traversal in either direction, without changing document content.
 
     ``where`` and ``exclude`` are ``(key, value)`` frontmatter filters applied
     to graph-expanded concepts before budget trimming; seeds are always kept.
@@ -109,7 +118,9 @@ def build_context_pack(
     valid_seeds, seed_problems = _resolve_seeds(seed_concept_ids, concept_index)
     problems: list[ContextPackProblem] = list(seed_problems)
 
-    outbound_adj, inbound_adj = _build_adjacency_maps(resolved_graph.links)
+    outbound_adj, inbound_adj = _build_adjacency_maps(
+        resolved_graph.links, concept_index, set(skip_sections)
+    )
     discovered, seed_order = _expand_from_seeds(
         valid_seeds, outbound_adj, inbound_adj, depth, direction
     )
@@ -166,12 +177,23 @@ def _resolve_seeds(
 
 def _build_adjacency_maps(
     links: Sequence[ConceptLink],
+    concept_index: Mapping[str, ConceptManifestEntry],
+    skip_sections: set[str],
 ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     """Build outbound and inbound adjacency maps from bundle graph links,
     skipping links whose target_concept_id is unresolved."""
     outbound_adj: dict[str, list[str]] = {}
     inbound_adj: dict[str, list[str]] = {}
+    skipped: dict[str, set[str]] = {}
     for link in links:
+        if skip_sections:
+            source = link.source_concept_id
+            if source not in skipped:
+                skipped[source] = skipped_section_targets(
+                    concept_index[source], skip_sections
+                )
+            if link.target in skipped[source]:
+                continue
         if link.target_concept_id is not None:
             outbound_adj.setdefault(link.source_concept_id, []).append(
                 link.target_concept_id

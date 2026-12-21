@@ -1266,6 +1266,78 @@ def test_context_seed_only_emits_json_pack(tmp_path: Path) -> None:
     assert entry["char_count"] == len(entry["content"])
 
 
+@pytest.mark.parametrize(
+    ("flags", "expected", "filtered"),
+    [
+        ([], ["a", "b", "c", "d"], []),
+        (
+            ["--skip-section", "Full Reference", "--skip-section", "Deep Dive"],
+            ["a", "b"],
+            [],
+        ),
+        (
+            ["--skip-section", "Full Reference", "--where", "status=active"],
+            ["a", "d"],
+            ["b"],
+        ),
+        (["--skip-section", "deep dive"], ["a", "b", "c", "d"], []),
+    ],
+)
+def test_context_skip_section(
+    tmp_path: Path, flags: list[str], expected: list[str], filtered: list[str]
+) -> None:
+    config = _write_filter_bundle(tmp_path)
+    seed = (
+        "---\ntype: concept\n---\n"
+        "## Related\n[B](b.md)\n"
+        "## Full Reference\n[C](c.md)\n"
+        "## Deep Dive\n[D](d.md)\n"
+    )
+    (tmp_path / "a.md").write_text(seed, encoding="utf-8")
+    (tmp_path / "d.md").write_text(
+        "---\ntype: concept\nstatus: active\n---\nD\n", encoding="utf-8"
+    )
+
+    result = _runner().invoke(
+        cli, ["context", "--config", str(config), "--seed", "a", *flags]
+    )
+
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert [entry["concept_id"] for entry in data["entries"]] == expected
+    assert data["entries"][0]["content"] == seed
+    assert data["filtered_concept_ids"] == filtered
+
+
+@pytest.mark.parametrize(("seed", "expected"), [("a", ["a", "c"]), ("b", ["b"])])
+def test_context_skip_section_preserves_other_routes(
+    tmp_path: Path, seed: str, expected: list[str]
+) -> None:
+    config = _write_filter_bundle(tmp_path)
+    (tmp_path / "a.md").write_text(
+        "---\ntype: concept\n---\n## Deep Dive\n### Details\n[B](b.md) and [C](c.md)\n"
+        "# Next\n[C](c.md)\n",
+        encoding="utf-8",
+    )
+    result = _runner().invoke(
+        cli,
+        [
+            "context",
+            "--config",
+            str(config),
+            "--seed",
+            seed,
+            "--skip-section",
+            "Deep Dive",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [
+        entry["concept_id"] for entry in json.loads(result.stdout)["entries"]
+    ] == expected
+
+
 def _write_filter_bundle(tmp_path: Path) -> Path:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(
@@ -1480,6 +1552,7 @@ def test_context_unknown_seed_exits_1(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "args",
     [
+        ["--seed", "a", "--skip-section"],
         ["--seed", "a", "--depth", "-1"],
         ["--seed", "a", "--direction", "sideways"],
         ["--seed", "a", "--budget-chars", "-1"],

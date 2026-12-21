@@ -19,7 +19,7 @@ from okf_core.config import BundleConfig
 from okf_core.documents import DocumentParseError, parse_concept_document
 from okf_core.index import bundle_declared_okf_version
 from okf_core.manifest import BundleManifest, ConceptManifestEntry, scan_bundle
-from okf_core.markdown_engine import link_children, render_inline_children
+from okf_core.markdown_engine import MARKDOWN, link_children, render_inline_children
 from okf_core.patching import (
     DocumentChangePlan,
     apply_document_change,
@@ -625,6 +625,34 @@ def _graph_problem(
         kind=kind,
         message=str(exc),
     )
+
+
+def skipped_section_targets(entry: ConceptManifestEntry, names: set[str]) -> set[str]:
+    """Return hrefs found only under named level-2 headings in this source.
+
+    Graph edges have no section metadata. A second occurrence outside a
+    skipped section or a frontmatter path still permits traversal.
+    """
+    kept = set(_path_field_references(entry.frontmatter))
+    skipped: set[str] = set()
+    targets = kept
+    tokens = MARKDOWN.parse(entry.body)
+    for index, token in enumerate(tokens):
+        if (
+            token.type == "heading_open"
+            and token.level == 0
+            and token.tag in {"h1", "h2"}
+        ):
+            targets = (
+                skipped
+                if token.tag == "h2" and tokens[index + 1].content in names
+                else kept
+            )
+        if token.type == "inline":
+            for child in token.children or ():
+                if child.type == "link_open":
+                    targets.add(cast(str, child.attrGet("href")))
+    return skipped - kept
 
 
 def _merge_path_field_links(
