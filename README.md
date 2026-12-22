@@ -141,6 +141,11 @@ their trusted parent directory on `PYTHONPATH`). Each hook manager registers
 the configured plugins alongside the optional cache. Omitting `plugins` or
 setting it to `[]` loads no custom code. There is no entry-point discovery.
 
+If a plugin substitutes scan entries or resolved links, use a separate
+`okf_cache_dir` for each set of substitution rules, or omit caching.
+SQLite can answer a fetch before a plugin runs and can store the plugin's
+answer. Changing or removing a plugin does not invalidate existing rows.
+
 ### Bundle source
 
 A bundle may record where its contents come from with a `[bundles.<name>.source]` table. The table is bundle-level only: the same keys under `[defaults]` are rejected. Loading the table does not contact the network, fetch the upstream, or pin a commit. Pulling, and exact pinning via a lock file, come later. `ref` is not a pin.

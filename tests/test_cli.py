@@ -296,19 +296,23 @@ def test_bad_plugin_is_one_config_error(
 
 
 @pytest.mark.parametrize(
-    "settings",
+    "settings, field",
     [
-        "[defaults]\nplugins = []",
-        '[bundles.default]\nplugins = "plugin"',
-        "[bundles.default]\nplugins = [1]",
+        ("[defaults]\nplugins = []", "defaults.plugins"),
+        ('[bundles.default]\nplugins = "plugin"', "bundles.default.plugins"),
+        ("[bundles.default]\nplugins = [1]", "bundles.default.plugins.0"),
     ],
 )
-def test_plugins_require_bundle_string_list(tmp_path: Path, settings: str) -> None:
+def test_plugins_require_bundle_string_list(
+    tmp_path: Path, settings: str, field: str
+) -> None:
     config = tmp_path / "okf-core.toml"
     config.write_text(settings, encoding="utf-8")
     result = _runner().invoke(cli, ["scan", "--config", str(config)])
     assert result.exit_code == 2
-    assert "plugins" in result.stderr
+    assert result.stdout == ""
+    assert result.stderr.startswith("Configuration error: Invalid OKF configuration")
+    assert f": {field}:" in result.stderr
 
 
 def test_scan_config_error_exits_2(tmp_path: Path) -> None:

@@ -164,7 +164,8 @@ def run_graph_report(
     does not run ``git``. Output is generated diagnostics, not quotas.
     This function never writes wiki notes and never merges bundles.
 
-    Guard the output directory, then clean and write through
+    Guard the output directory and collect renders before cleanup so a plugin
+    configuration error preserves the previous reports. Clean and write through
     :func:`apply_graph_report_output_file` so a leftover symlink into a
     bundle cannot be followed. Render failures stay per-bundle problems;
     a path-safety failure aborts the run. ``SUMMARY.md`` is written from
@@ -178,8 +179,8 @@ def run_graph_report(
     typed_provenance = provenance if provenance is not None else _default_provenance()
     if provenance is not None:
         _require_run_provenance(provenance)
-    clean_stale_graph_report_artifacts(resolved_output, forbidden)
     pending, problems = _collect_bundle_renders(typed, selected, typed_provenance)
+    clean_stale_graph_report_artifacts(resolved_output, forbidden)
     rows, written = _write_bundle_renders(resolved_output, pending, forbidden)
     summary_path = _write_summary(
         resolved_output,
