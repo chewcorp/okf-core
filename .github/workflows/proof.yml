@@ -1,7 +1,9 @@
 name: Proof
 
+# pull_request_target runs main's copy of this file and of the script, so a pull
+# request can't change its own check. Never check out the pull request here.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, edited, reopened, synchronize]
 
 permissions:

@@ -223,8 +223,9 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   it writes `Fixed in <commit>`. An author who disagrees replies with the
   evidence and stops there. The coordinator then writes `Coordinator ruling:`
   followed by `fix`, `decline` or `defer` and the reason. Never write that line
-  about your own change. The gate can't tell who wrote it, so it lists every
-  ruling on the `merge-gate` check for a person to see.
+  about your own change. The gate ignores rulings from review bots. Agents share
+  a login, so it can't tell an author's ruling from the coordinator's, and it
+  lists every ruling on the `merge-gate` check for a person to see.
 
 ## Automated Agent Rules
 

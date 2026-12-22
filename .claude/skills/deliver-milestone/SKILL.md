@@ -203,7 +203,11 @@ issue's branch/PR before the current one is merged.
      investigation transcript, no diff, no repro output. This mirrors
      `milestone-implementor`'s existing "branch/commit/summary only, never a
      full diff" discipline: the supervisor stays thin on comment triage
-     exactly as it does on implementation.
+     exactly as it does on implementation. When a commit on this PR fixed the
+     finding, the paragraph is followed by `Fixed in <commit>` on a line of its
+     own, naming a commit newer than the finding. When no code change is
+     needed, it gives the evidence and stops: the merge gate then holds the PR
+     until the coordinator rules. Never write a `Coordinator ruling:` line.
    - **Verdict wiring** — `not-fixed`: dispatch `milestone-implementor` with
      the finding (the existing path above, unchanged), re-running step 3's
      scoped pass and step 4 review if applicable, then re-dispatch the
@@ -211,7 +215,7 @@ issue's branch/PR before the current one is merged.
      before posting. `fixed` (the finding is already addressed by prior
      work, or judged not to need a code change): post the reply
      immediately, no implementor round.
-   - Post that reply paragraph verbatim to the comment thread — no
+   - Post that reply verbatim to the comment thread — no
      re-reading the underlying finding, no re-deriving or editing the
      subagent's wording — explaining the reasoning for the fix, or for not
      making one, rather than pushing silently. Drop the investigation detail

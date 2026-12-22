@@ -38,7 +38,7 @@ REVIEW_WAIT = timedelta(hours=1)
 HELD_PATHS = re.compile(
     r"(^|/)(\.github|\.claude|\.cursor|\.agents|ansible|terraform)/"
     r"|(^|/)(AGENTS|CLAUDE|APPROVAL_POLICY)\.md$|^docs/decisions/|^pyproject\.toml$"
-    r"|deploy|secret|credential|release|oauth|token|permission|auth(?!or)",
+    r"|deploy|secret|credential|release|oauth|token|permission|auth(?!or(?!i[sz]|it))",
     re.IGNORECASE,
 )
 # How a review finding is answered. Any other reply leaves it open to the gate,
@@ -48,6 +48,8 @@ ANSWER = re.compile(
     r"|Coordinator ruling: (?P<ruling>fix|decline|defer)\b.*)",
     re.IGNORECASE | re.MULTILINE,
 )
+CODE_BLOCK = re.compile(r"^ *(```|~~~).*?(?:^ *\1|\Z)", re.DOTALL | re.MULTILINE)
+MEMBERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 PLATFORMS = ("devin", "cursor", "claude", "codex")
 
 
@@ -57,6 +59,8 @@ PLATFORMS = ("devin", "cursor", "claude", "codex")
 def parse_proof(body: str) -> dict[str, str]:
     """Return the fields of the ``## Proof`` section, or an empty dict."""
     text = re.sub(r"<!--.*?-->", "", body.replace("\r\n", "\n"), flags=re.DOTALL)
+    # A "# comment" in pasted output isn't a heading.
+    text = CODE_BLOCK.sub(lambda block: block[0].replace("\n#", "\n #"), text)
     section = re.search(
         r"^#{2,3} Proof[ \t]*\n(.*?)(?=^#{1,2} |\Z)", text, re.DOTALL | re.MULTILINE
     )
@@ -64,7 +68,11 @@ def parse_proof(body: str) -> dict[str, str]:
         return {}
     names = "|".join(FIELDS)
     parts = re.split(rf"^[-*] \**({names}):\**", section[1], flags=re.MULTILINE)
-    return {name: value.strip() for name, value in zip(parts[1::2], parts[2::2])}
+    proof = {name: value.strip() for name, value in zip(parts[1::2], parts[2::2])}
+    if proof and parts[-2] == FIELDS[-1]:
+        # Tools add their footers below the last field.
+        proof[FIELDS[-1]] = re.split(r"\n[ \t]*\n", parts[-1])[0].strip()
+    return proof
 
 
 def proof_problems(body: str) -> list[str]:
@@ -133,7 +141,7 @@ def proof_holds(body: str) -> list[str]:
     holds = []
     if proof["Door"].lower() != "green":
         holds.append(f"door is {proof['Door'].lower()}")
-    if proof["Runs after merge"].lower().startswith("not yet run"):
+    if proof["Runs after merge"].lower().lstrip("*_`\"' ").startswith("not yet run"):
         holds.append("a step that runs after merging hasn't been run")
     return holds
 
@@ -216,6 +224,7 @@ def finding_holds(
     A finding is answered by a later commit on this pull request that fixes it,
     or by the coordinator's ruling to decline or defer it. A person's reply
     reopens it. Some agents don't sign theirs, and those reopen it too.
+    Strangers can't answer, and review bots can't rule.
     """
     dates = {commit["sha"]: commit["commit"]["committer"]["date"] for commit in commits}
     answers: dict[int, re.Match[str]] = {}
@@ -225,8 +234,12 @@ def finding_holds(
         finding_id = int(reply["in_reply_to_id"])
         if from_person(reply):
             answers.pop(finding_id, None)
-        for answer in ANSWER.finditer(reply["body"]):
-            answers[finding_id] = answer
+        bot = reply["user"]["type"] != "User"
+        if not bot and reply["author_association"] not in MEMBERS:
+            continue
+        for answer in ANSWER.finditer(CODE_BLOCK.sub("", reply["body"])):
+            if answer["sha"] or not bot:
+                answers[finding_id] = answer
     holds, rulings = [], []
     for finding in threads:
         if finding.get("in_reply_to_id"):
@@ -259,7 +272,7 @@ def ci_holds(checks: list[dict[str, Any]]) -> list[str]:
         for check in ours
         if check["conclusion"] not in ("success", "neutral", "skipped")
     )
-    if not ours:
+    if not any(check["name"].startswith("pytest") for check in ours):
         return ["no tests have run"]
     return [f"{bad[0]} hasn't passed"] if bad else []
 
@@ -368,21 +381,21 @@ def record(repo: str, head: str, title: str, detail: str) -> None:
     )
 
 
-def decide(repo: str, number: int, apply: bool) -> tuple[str, str]:
-    """Judge one pull request, merge it if nothing holds it, and say which."""
+def decide(repo: str, number: int, apply: bool) -> tuple[str, str, str]:
+    """Merge one pull request if nothing holds it; return its commit and verdict."""
     head, holds, notes = judge(repo, number)
     detail = "\n".join(f"- {line}" for line in holds + notes)
     if holds:
-        return f"Held for a person: {holds[0]}", detail
+        return head, f"Held for a person: {holds[0]}", detail
     if not apply:
-        return "Would merge: automatic merging is off", detail
+        return head, "Would merge: automatic merging is off", detail
     # GitHub refuses if the head has moved since it was judged.
     api(
         f"repos/{repo}/pulls/{number}/merge",
         "PUT",
         {"sha": head, "merge_method": "merge"},
     )
-    return "Merged: nothing held it", detail
+    return head, "Merged: nothing held it", detail
 
 
 def judge_all(repo: str, apply: bool) -> int:
@@ -395,7 +408,7 @@ def judge_all(repo: str, apply: bool) -> int:
         number, head = item["number"], item["head"]["sha"]
         # One pull request the gate can't read must not stop the others.
         try:
-            title, detail = decide(repo, number, apply)
+            head, title, detail = decide(repo, number, apply)
         except Exception as error:  # noqa: BLE001
             title, detail = "Held for a person: the gate failed on it", repr(error)
             failed = 1
