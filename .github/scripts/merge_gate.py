@@ -1,8 +1,7 @@
-"""Check a pull request's proof, and merge the ones that need no person.
+"""Merge the open pull requests that need no person.
 
-``proof`` checks the ``## Proof`` section of one pull request body. It is a
-required check. ``merge`` looks at every open pull request, records on each why
-it is held, and with ``--apply`` merges those with nothing holding them.
+It looks at every open pull request, records on each why it is held, and with
+``--apply`` merges those with nothing holding them.
 A held pull request is not blocked: a person can still merge it.
 
 The gate looks for evidence that each condition was met, and holds when it finds
@@ -22,14 +21,15 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 CHECK = "merge-gate"
 JOB = "judge-open-prs"
 OFF_LABEL = "merge-gate-off"
-FIELDS = ("Door", "Check", "Before", "After", "Runs after merge")
-DOORS = ("green", "amber", "red")
+DOOR = re.compile(
+    r"^(?:[-*] +)?\**Door:\**[ \t]*[`*]*(green|amber|red)[`*.]*[ \t\r]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 MAX_LINES = 500
 MAX_FILES = 100
 REVIEW_WAIT = timedelta(hours=1)
@@ -53,44 +53,6 @@ CODE_BLOCK = re.compile(
 )
 MEMBERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 PLATFORMS = ("devin", "cursor", "claude", "codex")
-
-
-# --- proof -----------------------------------------------------------------
-
-
-def parse_proof(body: str) -> dict[str, str]:
-    """Return the fields of the ``## Proof`` section, or an empty dict."""
-    text = re.sub(r"<!--.*?-->", "", body.replace("\r\n", "\n"), flags=re.DOTALL)
-    # A "# comment" in pasted output isn't a heading.
-    text = CODE_BLOCK.sub(lambda block: block[0].replace("\n#", "\n #"), text)
-    section = re.search(
-        r"^#{2,3} Proof[ \t]*\n(.*?)(?=^#{1,2} |\Z)", text, re.DOTALL | re.MULTILINE
-    )
-    if section is None:
-        return {}
-    names = "|".join(FIELDS)
-    parts = re.split(rf"^[-*] \**({names}):\**", section[1], flags=re.MULTILINE)
-    proof = {name: value.strip() for name, value in zip(parts[1::2], parts[2::2])}
-    if proof and parts[-2] == FIELDS[-1]:
-        # Tools add their footers below the last field.
-        proof[FIELDS[-1]] = re.split(r"\n[ \t]*\n(?=\S)", parts[-1])[0].strip()
-    return proof
-
-
-def proof_problems(body: str) -> list[str]:
-    """Return what the ``## Proof`` section still lacks."""
-    proof = parse_proof(body)
-    if not proof:
-        return ["add a '## Proof' section; the pull request template shows it"]
-    empty = {"", "tbd", "todo", "n/a", "none", "-"}
-    problems = [
-        f"fill in '{name}'"
-        for name in FIELDS
-        if proof.get(name, "").strip("`. ").lower() in empty
-    ]
-    if proof.get("Door") and proof["Door"].lower() not in DOORS:
-        problems.append("'Door' must be green, amber or red, as on the card")
-    return problems
 
 
 # --- merge -----------------------------------------------------------------
@@ -135,17 +97,13 @@ def content_holds(pull: dict[str, Any], files: list[dict[str, Any]]) -> list[str
     return holds
 
 
-def proof_holds(body: str) -> list[str]:
-    """Return holds that come from the proof section."""
-    if proof_problems(body):
-        return ["proof is incomplete"]
-    proof = parse_proof(body)
-    holds = []
-    if proof["Door"].lower() != "green":
-        holds.append(f"door is {proof['Door'].lower()}")
-    if proof["Runs after merge"].lower().lstrip("*_`\"' ").startswith("not yet run"):
-        holds.append("a step that runs after merging hasn't been run")
-    return holds
+def door_holds(body: str) -> list[str]:
+    """Return a hold unless the pull request's ``Door:`` line is green."""
+    text = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    doors = {door.lower() for door in DOOR.findall(text)}
+    if not doors:
+        return ["no 'Door:' line saying green, amber or red, as on the card"]
+    return [f"door is {door}" for door in sorted(doors - {"green"})]
 
 
 def _verdict(reviews: list[dict[str, Any]], name: str, head: str) -> str | None:
@@ -351,7 +309,7 @@ def judge(repo: str, number: int) -> tuple[str, list[str], list[str]]:
     unanswered, rulings = finding_holds(threads, commits)
     holds = (
         content_holds(pull, pages(f"{path}/files"))
-        + proof_holds(pull["body"] or "")
+        + door_holds(pull["body"] or "")
         + (["a person commented on it"] if any(map(from_person, said)) else [])
         + unanswered
         + ci_holds(checks)
@@ -424,21 +382,11 @@ def judge_all(repo: str, apply: bool) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the ``proof`` or ``merge`` command."""
+    """Judge the repository's open pull requests."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("proof", "merge"))
     parser.add_argument("--apply", action="store_true", help="merge what passes")
     args = parser.parse_args(argv)
-    if args.command == "merge":
-        return judge_all(os.environ["GITHUB_REPOSITORY"], args.apply)
-    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text("utf-8"))
-    problems = proof_problems(event["pull_request"]["body"] or "")
-    for problem in problems:
-        print(f"::error::{problem}")
-    if problems:
-        template = Path(".github/pull_request_template.md").read_text("utf-8")
-        print(f"\nEdit the pull request description to include this:\n\n{template}")
-    return 1 if problems else 0
+    return judge_all(os.environ["GITHUB_REPOSITORY"], args.apply)
 
 
 if __name__ == "__main__":

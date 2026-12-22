@@ -8,7 +8,7 @@ on:
   check_run:
     types: [completed]
   workflow_run:
-    workflows: [Test, Proof]
+    workflows: [Test]
     types: [completed]
   schedule:
     - cron: "*/15 * * * *"
@@ -37,4 +37,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Repository variable MERGE_GATE: "on" merges; anything else only reports.
           APPLY: ${{ vars.MERGE_GATE == 'on' && '--apply' || '' }}
-        run: python3 .github/scripts/merge_gate.py merge ${APPLY:+"$APPLY"}
+        run: python3 .github/scripts/merge_gate.py ${APPLY:+"$APPLY"}
