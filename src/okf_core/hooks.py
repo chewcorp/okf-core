@@ -39,6 +39,7 @@ Plugin authors implementing ``@hookimpl`` methods must use the exact names above
 
 from __future__ import annotations
 
+import pkgutil
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
@@ -53,7 +54,7 @@ from okf_core.cache_db import (
     cache_db_path,
     open_cache,
 )
-from okf_core.config import BundleConfig
+from okf_core.config import BundleConfig, ConfigError
 
 if TYPE_CHECKING:
     from okf_core.graph import BundleGraph, ConceptLink, GraphProblem
@@ -217,6 +218,9 @@ class OkfPluginManager(pluggy.PluginManager):
 def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     """Initialize and return a plugin manager for the given bundle config.
 
+    Load trusted Python modules or zero-argument plugin classes listed in
+    ``bundle.plugins``. A failed load or registration raises ``ConfigError``.
+
     If ``bundle.okf_cache_dir`` is configured, the cache file is opened through
     :func:`okf_core.cache_db.open_cache` (creating a missing one at the
     current schema version) and the SQLite cache plugin is registered. A file
@@ -226,6 +230,18 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     """
     pm = OkfPluginManager("okf")
     pm.add_hookspecs(OkfSpec)
+    for entry in bundle.plugins:
+        try:
+            plugin = pkgutil.resolve_name(entry)
+            if isinstance(plugin, type):
+                plugin = plugin()
+            pm.register(plugin, name=entry)
+            pm.check_pending()
+            if not pm.get_hookcallers(plugin):
+                raise ValueError("no OKF hook implementations")
+        except Exception as exc:
+            reason = " ".join(str(exc).splitlines())
+            raise ConfigError(f"Cannot load plugin {entry!r}: {reason}") from exc
 
     if bundle.okf_cache_dir is not None:
         db, problems = _open_cache_for_hooks(bundle)

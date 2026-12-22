@@ -8,6 +8,7 @@ import pytest
 from freezegun import freeze_time
 
 from okf_core import (
+    ConfigError,
     GraphAnalysisError,
     GraphModelError,
     GraphReportError,
@@ -74,6 +75,21 @@ def test_run_graph_report_defaults_to_all_configured_bundles(tmp_path: Path) -> 
     assert (output / "SUMMARY.md").is_file()
     assert (output / "docs" / "GRAPH_REPORT.md").is_file()
     assert (output / "notes" / "graph.json").is_file()
+
+
+def test_bad_plugin_preserves_previous_reports(tmp_path: Path) -> None:
+    path = _write_two_bundle_config(tmp_path)
+    result = run_graph_report(
+        load_config(config_path=path), provenance=_FROZEN_PROVENANCE
+    )
+    previous = {file: file.read_bytes() for file in result.written_paths}
+    with path.open("a", encoding="utf-8") as config:
+        config.write('plugins = ["missing_okf_plugin"]\n')
+
+    with pytest.raises(ConfigError, match="missing_okf_plugin"):
+        run_graph_report(load_config(config_path=path), provenance=_FROZEN_PROVENANCE)
+
+    assert {file: file.read_bytes() for file in previous} == previous
 
 
 def test_run_graph_report_selected_bundle_is_a_subset(tmp_path: Path) -> None:

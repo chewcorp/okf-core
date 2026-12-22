@@ -86,11 +86,7 @@ class _Encoder(json.JSONEncoder):
 
 
 def _load(config_path: str | None, bundle_name: str) -> tuple[Any, Any]:
-    try:
-        cfg = load_config(config_path=config_path)
-    except ConfigError as exc:
-        click.echo(f"Configuration error: {exc}", err=True)
-        sys.exit(2)
+    cfg = load_config(config_path=config_path)
     if bundle_name not in cfg.bundles:
         available = ", ".join(cfg.bundles) or "(none)"
         click.echo(
@@ -266,10 +262,25 @@ def _echo_index_result(
         )
 
 
-@click.group()
+class _OkfGroup(click.Group):
+    """Report configuration failures during loading or later hook setup."""
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        except ConfigError as exc:
+            click.echo(f"Configuration error: {exc}", err=True)
+            ctx.exit(2)
+
+
+@click.group(cls=_OkfGroup)
 @click.version_option(version=__version__)
 def cli() -> None:
-    """okf-core command-line tools for Open Knowledge Format bundles."""
+    """okf-core command-line tools for Open Knowledge Format bundles.
+
+    Use trusted configs only. Bundle plugins run Python code during scans,
+    graph builds and repairs.
+    """
 
 
 @cli.command()
@@ -1056,11 +1067,7 @@ def graph_report_cmd(
     <slug>/GRAPH_REPORT.md symlink into a bundle is therefore refused
     rather than followed.
     """
-    try:
-        cfg = load_config(config_path=config_path)
-    except ConfigError as exc:
-        click.echo(f"Configuration error: {exc}", err=True)
-        sys.exit(2)
+    cfg = load_config(config_path=config_path)
 
     try:
         result = run_graph_report(
@@ -2100,11 +2107,7 @@ def list_bundles_cmd(config_path: str | None) -> None:
     source is null when the bundle has no source table. Otherwise it is an
     object with url, ref, and subpath; ref and subpath are null when omitted.
     """
-    try:
-        cfg = load_config(config_path=config_path)
-    except ConfigError as exc:
-        click.echo(f"Configuration error: {exc}", err=True)
-        sys.exit(2)
+    cfg = load_config(config_path=config_path)
 
     bundles = [
         {
