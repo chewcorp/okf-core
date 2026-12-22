@@ -39,4 +39,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Repository variable MERGE_GATE: "on" merges; anything else only reports.
           APPLY: ${{ vars.MERGE_GATE == 'on' && '--apply' || '' }}
-        run: python3 .github/scripts/merge_gate.py merge $APPLY
+        run: python3 .github/scripts/merge_gate.py merge ${APPLY:+"$APPLY"}
