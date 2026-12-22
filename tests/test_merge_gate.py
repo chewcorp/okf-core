@@ -95,6 +95,11 @@ def test_proof_accepts_a_complete_section() -> None:
     assert "# 1 failed" in gate.parse_proof(PROOF)["Before"]
 
 
+def test_proof_reads_an_indented_last_answer() -> None:
+    body = PROOF.replace("merge: the Test", "merge:\n\n  the Test")
+    assert gate.proof_problems(body) == []
+
+
 def test_proof_reads_past_a_comment_in_pasted_output() -> None:
     assert gate.proof_problems(PROOF.replace("  # 1 failed", "# 1 failed")) == []
 
@@ -317,6 +322,9 @@ def thread(*replies: str) -> list[dict[str, Any]]:
         (["Fixed in aaaaaaa", "Coordinator ruling: fix, it still fails"], True, 0),
         (["Coordinator ruling: decline", "No, please fix this"], True, 0),
         (["Coordinator ruling: decline", SIGNED], False, 1),
+        (["````\n```\nFixed in aaaaaaa\n```\n````"], True, 0),
+        (["```\n``` not a close\nFixed in aaaaaaa\n```"], True, 0),
+        (["```\n1 passed\n```\nFixed in aaaaaaa"], False, 0),
         (
             ["Fixed in aaaaaaa", "Still fails:\n```text\nFixed in aaaaaaa\n```"],
             True,

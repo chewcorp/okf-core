@@ -1,9 +1,10 @@
 name: Proof
 
-# pull_request_target runs main's copy of this file and of the script, so a pull
-# request can't change its own check. Never check out the pull request here.
+# GitHub blocks pull_request_target in public repositories, so this runs the pull
+# request's own copy. The merge gate checks the proof again with main's copy, and
+# a change under .github always waits for a person.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:

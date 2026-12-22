@@ -48,7 +48,9 @@ ANSWER = re.compile(
     r"|Coordinator ruling: (?P<ruling>fix|decline|defer)\b.*)",
     re.IGNORECASE | re.MULTILINE,
 )
-CODE_BLOCK = re.compile(r"^ *(```|~~~).*?(?:^ *\1|\Z)", re.DOTALL | re.MULTILINE)
+CODE_BLOCK = re.compile(
+    r"^ *(`{3,}|~{3,}).*?(?:^ *\1[`~]*[ \t]*$|\Z)", re.DOTALL | re.MULTILINE
+)
 MEMBERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 PLATFORMS = ("devin", "cursor", "claude", "codex")
 
@@ -71,7 +73,7 @@ def parse_proof(body: str) -> dict[str, str]:
     proof = {name: value.strip() for name, value in zip(parts[1::2], parts[2::2])}
     if proof and parts[-2] == FIELDS[-1]:
         # Tools add their footers below the last field.
-        proof[FIELDS[-1]] = re.split(r"\n[ \t]*\n", parts[-1])[0].strip()
+        proof[FIELDS[-1]] = re.split(r"\n[ \t]*\n(?=\S)", parts[-1])[0].strip()
     return proof
 
 

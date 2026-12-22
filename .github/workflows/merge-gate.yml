@@ -1,11 +1,10 @@
 name: Merge gate
 
 # Each run judges every open pull request, so events only decide how soon.
-# The schedule catches the rest, such as a review or a resolved comment. A
-# pull_request_review trigger would run the pull request's own copy of this file.
+# The schedule catches the rest, such as a review, a label or a comment. Every
+# trigger here runs main's copy of this file. A pull_request trigger wouldn't, and
+# GitHub blocks pull_request_target in public repositories.
 on:
-  pull_request_target:
-    types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
   check_run:
     types: [completed]
   workflow_run:
