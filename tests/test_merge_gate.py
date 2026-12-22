@@ -260,11 +260,13 @@ def test_ci_holds(checks: list[dict[str, Any]], holds: list[str]) -> None:
             "2026-12-22T13:00:00Z",
             False,
         ),
+        ("User", "", "2026-12-22T13:00:00Z", False),
         ("Bot", "Summary", "2026-12-22T13:00:00Z", False),
     ],
 )
-def test_comment_holds(kind: str, body: str, at: str, held: bool) -> None:
-    comment = {"user": {"type": kind}, "body": body, "created_at": at}
+@pytest.mark.parametrize("dated", ["created_at", "submitted_at"])
+def test_comment_holds(kind: str, body: str, at: str, held: bool, dated: str) -> None:
+    comment = {"user": {"type": kind}, "body": body, dated: at}
     assert bool(gate.comment_holds([comment], [commit()])) is held
 
 
