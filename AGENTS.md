@@ -215,7 +215,8 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   platform that didn't write it has reviewed on its last commit. Workflows,
   agent instructions, decision records, `pyproject.toml`, credentials and
   permissions always wait for a person. The rules are in
-  `.github/scripts/merge_gate.py`. The `hold` label holds any pull request.
+  `.github/scripts/merge_gate.py`. The `hold` label, or a person's
+  comment after the last commit, holds any pull request.
 
 ## Automated Agent Rules
 
