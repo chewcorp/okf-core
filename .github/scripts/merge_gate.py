@@ -99,7 +99,8 @@ def content_holds(pull: dict[str, Any], files: list[dict[str, Any]]) -> list[str
 
 def door_holds(body: str) -> list[str]:
     """Return a hold unless the pull request's ``Door:`` line is green."""
-    text = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    text = CODE_BLOCK.sub("", body.replace("\r\n", "\n"))
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
     doors = {door.lower() for door in DOOR.findall(text)}
     if not doors:
         return ["no 'Door:' line saying green, amber or red, as on the card"]

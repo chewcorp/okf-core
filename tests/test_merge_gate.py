@@ -85,6 +85,8 @@ APPROVED = [review("devin-review[bot]", "APPROVED")]
         ("Door: blue", "no 'Door:' line"),
         ("Door: green or red", "no 'Door:' line"),
         ("", "no 'Door:' line"),
+        ("```\nDoor: green\n```", "no 'Door:' line"),
+        ("```\r\nDoor: red\r\n```\r\nDoor: green", None),
     ],
 )
 def test_door_holds(body: str, hold: str | None) -> None:
