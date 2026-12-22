@@ -1,0 +1,64 @@
+name: New tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    # Runs the pull request's code, so it gets no write access.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The default checkout is the change merged into its base.
+      - name: Check out the merge commit and its parents
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: python -m pip install -e ".[test,browser]"
+
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run changed tests with and without the change
+        run: python .github/scripts/check_new_tests.py result
+
+      - name: Keep the result
+        uses: actions/upload-artifact@v5
+        with:
+          name: new-tests
+          path: result
+
+  publish:
+    needs: compare
+    # A fork's token can't write a check.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      checks: write
+    steps:
+      - name: Fetch the result
+        uses: actions/download-artifact@v6
+        with:
+          name: new-tests
+
+      - name: Show it as a check on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name="New tests" \
+            -f head_sha="$HEAD_SHA" -f status=completed \
+            -f conclusion="$(cat conclusion)" \
+            -f "output[title]=$(cat title)" \
+            -f "output[summary]=$(cat summary)"
