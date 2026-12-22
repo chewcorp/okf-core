@@ -180,8 +180,8 @@ issue's branch/PR before the current one is merged.
    fields resets the interval back to 1 hour.
 
 7. **Wait for merge — hard gate.** Per `AGENTS.md`, automated agents never
-   merge their own PRs, and an issue isn't done until a human approves and
-   merges. While waiting:
+   merge their own PRs, and an issue isn't done until its PR has merged, by
+   the merge gate or a person. While waiting:
    - Handle CI failures and review comments as they arrive (via subscription
      events or your own re-checks), using the same implementor/reviewer loop
      as steps 2 and 4 (re-running step 3's scoped pass first if it applies).
@@ -241,13 +241,13 @@ When scope discovery returns zero open issues for the milestone:
    adding a fresh empty `[Unreleased]` above it and a comparison link at the
    bottom, per `AGENTS.md`'s Changelog rules.
 2. Open this as its own PR ("Release `<milestone title>`"), subscribe to it,
-   and wait for human merge exactly as in steps 6–7 above.
+   and wait for the merge exactly as in steps 6–7 above.
 3. Once merged, report to the user: milestone closed, release PR merged, and
    ask whether to continue the loop on the next milestone.
 
 ## Do not
 
-- Do not force-push, merge PRs, or skip the human-approval gate.
+- Do not force-push, merge PRs, or work around the merge gate.
 - Do not batch more than one issue's work onto a single branch or PR.
 - Do not fabricate PR status — treat an issue as done only once GitHub
   confirms the merge.

@@ -1,0 +1,321 @@
+"""Tests for .github/scripts/merge_gate.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).parent.parent
+_spec = importlib.util.spec_from_file_location(
+    "merge_gate", ROOT / ".github" / "scripts" / "merge_gate.py"
+)
+assert _spec and _spec.loader
+gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gate)
+
+HEAD = "a" * 40
+NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+PROOF = """Fixes the thing.
+
+## Proof
+
+- Door: green
+- **Check:** `pytest tests/test_x.py`
+- Before: fails on main:
+  ```
+  # 1 failed
+  ```
+- After: 1 passed
+- Runs after merge: the Test workflow, covered by CI
+
+## Notes
+"""
+
+
+def check(
+    name: str, conclusion: str | None = "success", **extra: Any
+) -> dict[str, Any]:
+    app = "github-actions" if name.startswith(("pytest", "lint", "judge")) else "bot"
+    return {
+        "name": name,
+        "status": "completed" if conclusion else "in_progress",
+        "conclusion": conclusion,
+        "started_at": (NOW - timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
+        "app": {"slug": app},
+        "output": {"title": None},
+        **extra,
+    }
+
+
+def review(login: str, state: str, commit: str = HEAD) -> dict[str, Any]:
+    return {"user": {"login": login}, "state": state, "commit_id": commit}
+
+
+def commit(
+    name: str = "Russell", message: str = "Fix", parents: int = 1
+) -> dict[str, Any]:
+    return {
+        "parents": [{}] * parents,
+        "commit": {
+            "author": {"name": name, "email": "x@example.com"},
+            "message": message,
+        },
+    }
+
+
+def pull(**extra: Any) -> dict[str, Any]:
+    repo = {"full_name": "o/r"}
+    return {
+        "draft": False,
+        "head": {"sha": HEAD, "ref": "claude/fix", "repo": repo},
+        "base": {"repo": repo},
+        "labels": [],
+        "additions": 10,
+        "deletions": 5,
+        "changed_files": 1,
+        "body": PROOF,
+        "mergeable_state": "clean",
+        **extra,
+    }
+
+
+BOTS = [check("Cursor Bugbot"), check("Graphify"), check("pytest (3.11)")]
+APPROVED = [review("devin-review[bot]", "APPROVED")]
+
+
+def test_proof_accepts_a_complete_section() -> None:
+    assert gate.proof_problems(PROOF) == []
+    assert "# 1 failed" in gate.parse_proof(PROOF)["Before"]
+
+
+def test_proof_rejects_the_unfilled_template() -> None:
+    template = (ROOT / ".github" / "pull_request_template.md").read_text("utf-8")
+    assert len(gate.proof_problems(template)) == len(gate.FIELDS)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("## Proof", "## Testing", "add a '## Proof' section"),
+        ("After: 1 passed", "After: TBD", "fill in 'After'"),
+        ("- After: 1 passed\n", "", "fill in 'After'"),
+        ("Door: green", "Door: blue", "'Door' must be"),
+    ],
+)
+def test_proof_names_what_is_missing(old: str, new: str, problem: str) -> None:
+    (found,) = gate.proof_problems(PROOF.replace(old, new))
+    assert found.startswith(problem)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "holds"),
+    [
+        ("", "", []),
+        ("Door: green", "Door: red", ["door is red"]),
+        (
+            "the Test workflow, covered by CI",
+            "Not yet run: the deploy",
+            ["a step that runs after merging hasn't been run"],
+        ),
+        ("## Proof", "## Testing", ["proof is incomplete"]),
+    ],
+)
+def test_proof_holds(old: str, new: str, holds: list[str]) -> None:
+    assert gate.proof_holds(PROOF.replace(old, new)) == holds
+
+
+@pytest.mark.parametrize(
+    ("branch", "commits", "expected"),
+    [
+        ("claude/fix", [commit()], {"claude"}),
+        ("fix", [commit("Cursor Agent")], {"cursor"}),
+        ("fix", [commit(message="X\n\nCo-Authored-By: Devin AI <x@y>")], {"devin"}),
+        ("fix", [commit(message="Mention devin in prose")], set()),
+        ("fix", [commit("Devin AI", parents=2)], set()),
+    ],
+)
+def test_writers(
+    branch: str, commits: list[dict[str, Any]], expected: set[str]
+) -> None:
+    assert gate.writers(branch, commits) == expected
+
+
+@pytest.mark.parametrize(
+    ("change", "path", "hold"),
+    [
+        ({}, "src/okf_core/graph.py", None),
+        ({}, "tests/test_authoring.py", None),
+        ({"draft": True}, "a.py", "draft"),
+        ({"labels": [{"name": "hold"}]}, "a.py", "hold label"),
+        ({"additions": 496}, "a.py", "over 500 changed lines"),
+        ({"changed_files": 101}, "a.py", "over 100 files"),
+        ({"head": {"sha": HEAD, "ref": "x", "repo": None}}, "a.py", "fork"),
+        ({}, ".github/workflows/test.yml", "a person merges"),
+        ({}, "AGENTS.md", "a person merges"),
+        ({}, "pyproject.toml", "a person merges"),
+        ({}, "src/auth.py", "a person merges"),
+    ],
+)
+def test_content_holds(change: dict[str, Any], path: str, hold: str | None) -> None:
+    holds = gate.content_holds(pull(**change), [{"filename": path}])
+    assert len(holds) == (hold is not None)
+    assert hold is None or hold in holds[0]
+
+
+def test_content_holds_a_rename_out_of_a_held_path() -> None:
+    files = [{"filename": "x.md", "previous_filename": "AGENTS.md"}]
+    assert gate.content_holds(pull(), files)
+
+
+@pytest.mark.parametrize(
+    ("wrote", "reviews", "checks", "hold"),
+    [
+        ({"claude"}, APPROVED, BOTS, None),
+        ({"cursor"}, APPROVED, BOTS, None),
+        ({"devin"}, APPROVED, BOTS, None),
+        (set(), APPROVED, BOTS, "can't tell"),
+        ({"claude"}, [review("devin-review[bot]", "COMMENTED")], BOTS, "Devin hasn't"),
+        (
+            {"claude"},
+            [*APPROVED, review("devin-review[bot]", "DISMISSED")],
+            BOTS,
+            "Devin hasn't",
+        ),
+        ({"devin", "cursor"}, APPROVED, BOTS, "both wrote it"),
+        (
+            {"devin"},
+            APPROVED,
+            [check("Cursor Bugbot", "neutral"), *BOTS[1:]],
+            "Bugbot hasn't passed",
+        ),
+        ({"claude"}, APPROVED, [*BOTS[:1], check("Graphify", None)], "still reviewing"),
+        (
+            {"claude"},
+            APPROVED,
+            [BOTS[0], BOTS[2]],
+            "waiting up to an hour for Graphify",
+        ),
+    ],
+)
+def test_review_holds(
+    wrote: set[str],
+    reviews: list[dict[str, Any]],
+    checks: list[dict[str, Any]],
+    hold: str | None,
+) -> None:
+    holds = gate.review_holds(wrote, HEAD, reviews, checks, NOW)
+    assert len(holds) == (hold is not None)
+    assert hold is None or hold in holds[0]
+
+
+def test_an_approval_of_an_older_commit_does_not_count() -> None:
+    old = [review("devin-review[bot]", "APPROVED", "b" * 40)]
+    assert gate.review_holds({"claude"}, HEAD, old, BOTS, NOW)
+
+
+def test_a_person_named_like_a_bot_does_not_count() -> None:
+    assert gate.review_holds(
+        {"claude"}, HEAD, [review("devin-fan", "APPROVED")], BOTS, NOW
+    )
+
+
+def test_an_absent_reviewer_stops_holding_after_an_hour() -> None:
+    later = NOW + timedelta(hours=1)
+    assert gate.review_holds({"claude"}, HEAD, APPROVED, BOTS[2:], later) == []
+
+
+def test_devin_written_work_still_needs_bugbot_after_an_hour() -> None:
+    later = NOW + timedelta(hours=1)
+    assert gate.review_holds({"devin"}, HEAD, APPROVED, BOTS[1:], later)
+
+
+@pytest.mark.parametrize(
+    ("checks", "holds"),
+    [
+        (BOTS, []),
+        ([*BOTS, check("judge-open-prs", None)], []),
+        ([check("Graphify")], ["no tests have run"]),
+        ([check("pytest", "failure")], ["pytest hasn't passed"]),
+        ([check("pytest", None)], ["pytest hasn't passed"]),
+    ],
+)
+def test_ci_holds(checks: list[dict[str, Any]], holds: list[str]) -> None:
+    assert gate.ci_holds(checks) == holds
+
+
+@pytest.mark.parametrize(
+    ("state", "held"),
+    [("clean", False), ("unstable", False), ("blocked", True), ("unknown", True)],
+)
+def test_merge_state_holds(state: str, held: bool) -> None:
+    assert bool(gate.merge_state_holds(state)) is held
+
+
+@pytest.mark.parametrize(
+    ("body", "apply", "off", "title", "merged"),
+    [
+        (PROOF, True, [], "Merging", True),
+        (PROOF, False, [], "Would merge", False),
+        (PROOF, True, [{"number": 1}], "Would merge", False),
+        (PROOF.replace("green", "amber"), True, [], "Held for a person: door", False),
+    ],
+)
+def test_judge_all_merges_only_what_nothing_holds(
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    apply: bool,
+    off: list[dict[str, Any]],
+    title: str,
+    merged: bool,
+) -> None:
+    writes: list[tuple[str, dict[str, Any]]] = []
+
+    def api(path: str, method: str = "GET", data: dict[str, Any] | None = None) -> Any:
+        if data is not None:
+            writes.append((f"{method} {path}", data))
+            return {}
+        return pull(body=body)
+
+    def pages(path: str, _key: str | None = None) -> list[dict[str, Any]]:
+        lists = {
+            "check-runs": BOTS,
+            "commits": [commit()],
+            "files": [{"filename": "src/a.py"}],
+            "reviews": APPROVED,
+        }
+        if "/issues?" in path:
+            return off
+        return lists.get(path.rsplit("/", 1)[-1], [{"number": 7}])
+
+    monkeypatch.setattr(gate, "api", api)
+    monkeypatch.setattr(gate, "pages", pages)
+    monkeypatch.setattr(gate, "REVIEW_WAIT", timedelta(0))
+    assert gate.judge_all("o/r", apply) == 0
+    assert writes[0][1]["output"]["title"].startswith(title)
+    merges = [write for write in writes if write[0].startswith("PUT")]
+    assert merges == (
+        [("PUT repos/o/r/pulls/7/merge", {"sha": HEAD, "merge_method": "merge"})]
+        if merged
+        else []
+    )
+
+
+@pytest.mark.parametrize(("body", "code"), [(PROOF, 0), (None, 1)])
+def test_proof_command_reads_the_event(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    body: str | None,
+    code: int,
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"body": body}}), "utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.chdir(ROOT)
+    assert gate.main(["proof"]) == code
+    assert ("Runs after merge:" in capsys.readouterr().out) is bool(code)

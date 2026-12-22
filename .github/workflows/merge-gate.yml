@@ -1,0 +1,42 @@
+name: Merge gate
+
+# Each run judges every open pull request, so events only decide how soon.
+# The schedule catches what sends no event, such as a resolved review comment.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+  check_run:
+    types: [completed]
+  workflow_run:
+    workflows: [Test, Proof]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: write
+
+concurrency:
+  group: merge-gate
+
+jobs:
+  judge-open-prs:
+    runs-on: ubuntu-latest
+    steps:
+      # Always the default branch's copy: a pull request can't judge itself.
+      - name: Check out main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Judge open pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Repository variable MERGE_GATE: "on" merges; anything else only reports.
+          APPLY: ${{ vars.MERGE_GATE == 'on' && '--apply' || '' }}
+        run: python3 .github/scripts/merge_gate.py merge $APPLY

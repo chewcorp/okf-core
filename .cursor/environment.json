@@ -1,0 +1,4 @@
+{
+  "name": "okf-core",
+  "install": "bash .cursor/install.sh"
+}

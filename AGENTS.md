@@ -197,14 +197,25 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   consistency (e.g. a sentence that says X is required should not be immediately
   followed by instructions for when X is unavailable).
 - Updates to `main` must happen through pull requests only.
-- Do not close story issues until the implementation PR has been approved by a
-  human and merged.
+- Do not close story issues until the implementation PR has merged.
+- Every pull request description needs a `## Proof` section. The
+  [template](.github/pull_request_template.md) lists its fields, and the
+  required `proof` check fails without them. Name the check before you write the
+  change, show it failing first, then passing. Then run whatever `main` will run
+  after merging, or write `not yet run:` and the step. minime-coder's
+  [`prove` skill](https://github.com/chewcorp/minime-coder/blob/main/skills/prove/SKILL.md)
+  is the full method.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
   them from one shared sequence, and issues and PRs do not have a stable
   one-to-one relationship. Link work explicitly with `Closes #N`, `Refs #N`, or
   `Part of #N` in PR bodies instead.
-- Copilot review can supplement human review, but it does not replace the human
-  approval requirement.
+- The `merge-gate` check judges every open pull request and either merges it or
+  names what holds it for a person. It merges only a green-door change of at
+  most 500 lines whose proof is complete, whose checks pass, and which a
+  platform that didn't write it has reviewed on its last commit. Workflows,
+  agent instructions, decision records, `pyproject.toml`, credentials and
+  permissions always wait for a person. The rules are in
+  `.github/scripts/merge_gate.py`. The `hold` label holds any pull request.
 
 ## Automated Agent Rules
 
@@ -212,8 +223,11 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
 > Human contributors are not subject to these constraints and may use normal
 > Git and GitHub workflows at their discretion.
 
-- **Do not merge pull requests.** The human reviewer merges manually after
-  approving. Do not call any merge API or CLI command on a PR.
+- **Do not merge pull requests.** The merge gate or a person does. Do not call
+  any merge API or CLI command on a PR.
+- **Do not set the repository variable `MERGE_GATE`.** It turns automatic merging
+  on, and it is a person's switch. To turn merging off, open an issue labelled
+  `merge-gate-off`. Anyone may do that, and only a person closes it.
 - **Do not force-push** (`git push --force` or `--force-with-lease`). If a
   branch needs updating, push new commits instead.
 - **Start each issue on its own branch**, created fresh from `origin/main`:
