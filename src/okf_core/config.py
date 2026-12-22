@@ -154,6 +154,7 @@ class BundleConfig(BaseModel):
     directory_metadata_file: str = "_directory.yml"
     okf_cache_dir: Path | None = None
     stable_id_field: str | None = None
+    plugins: tuple[str, ...] = ()
     source: BundleSource | None = None
 
     @field_validator("stable_id_field")
@@ -254,6 +255,7 @@ class _BundleInput(BaseModel):
     directory_metadata_file: str | None = None
     okf_cache_dir: Path | None = None
     stable_id_field: str | None = None
+    plugins: tuple[str, ...] = ()
     source: BundleSource | None = None
 
     @field_validator("okf_version")
@@ -528,6 +530,7 @@ def _resolve_bundle(
             else None
         ),
         stable_id_field=stable_id_field,
+        plugins=raw_bundle.plugins,
         source=raw_bundle.source,
     )
 
