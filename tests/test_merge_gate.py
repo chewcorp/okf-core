@@ -99,6 +99,7 @@ def test_the_unfilled_template_is_held() -> None:
     template = (ROOT / ".github" / "pull_request_template.md").read_text("utf-8")
     assert gate.door_holds(template)
     assert not gate.door_holds(template.replace("Door:", "Door: green"))
+    assert gate.door_holds(template.replace("Door:", "Door: amber"))
 
 
 @pytest.mark.parametrize(

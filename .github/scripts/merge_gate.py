@@ -103,8 +103,8 @@ def door_holds(body: str) -> list[str]:
     text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
     if not DOOR.search(text):
         return ["no 'Door:' line saying green, amber or red, as on the card"]
-    # The whole body, so nothing that hides text can hide an amber or red door.
-    doors = {door.lower() for door in DOOR.findall(body)}
+    # The whole body too, so nothing that hides text can hide an amber or red door.
+    doors = {door.lower() for door in DOOR.findall(f"{text}\n{body}")}
     return [f"door is {door}" for door in sorted(doors - {"green"})]
 
 
