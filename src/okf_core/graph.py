@@ -645,9 +645,9 @@ def skipped_section_targets(entry: ConceptManifestEntry, names: set[str]) -> set
     for index, token in enumerate(tokens):
         if token.type == "heading_open" and token.tag in {"h1", "h2"}:
             title = "".join(
-                child.content
+                " " if child.type in {"softbreak", "hardbreak"} else child.content
                 for child in tokens[index + 1].children or ()
-                if child.type in {"text", "code_inline"}
+                if child.type in {"text", "code_inline", "softbreak", "hardbreak"}
             )
             sections[-1] = skipped if token.tag == "h2" and title in names else kept
         if token.nesting == 1:

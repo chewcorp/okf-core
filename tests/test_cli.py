@@ -1376,6 +1376,27 @@ def test_context_section_boundaries(
     assert [e["concept_id"] for e in json.loads(result.stdout)["entries"]] == expected
 
 
+@pytest.mark.parametrize("line_break", ["\n", "  \n"], ids=["soft", "hard"])
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], ["a", "b", "c"]), (["--skip-section", "Deep Dive"], ["a", "b"])],
+)
+def test_context_multiline_setext_heading(
+    tmp_path: Path, line_break: str, flags: list[str], expected: list[str]
+) -> None:
+    config = _write_filter_bundle(tmp_path)
+    (tmp_path / "a.md").write_text(
+        "---\ntype: concept\n---\n## Related\n[B](b.md)\n\n"
+        f"Deep{line_break}Dive\n---\n[B](b.md) and [C](c.md)\n",
+        encoding="utf-8",
+    )
+    result = _runner().invoke(
+        cli, ["context", "--config", str(config), "--seed", "a", *flags]
+    )
+    assert result.exit_code == 0, result.output
+    assert [e["concept_id"] for e in json.loads(result.stdout)["entries"]] == expected
+
+
 def _write_filter_bundle(tmp_path: Path) -> Path:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(
