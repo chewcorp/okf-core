@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Literal
 
 from okf_core.cache_db import CacheProblem
 from okf_core.config import BundleConfig
-from okf_core.graph import BundleGraph, ConceptLink, build_bundle_graph
+from okf_core.documents import DocumentParseError
+from okf_core.graph import (
+    BundleGraph,
+    ConceptLink,
+    build_bundle_graph,
+    skipped_section_targets,
+)
 from okf_core.manifest import ConceptManifestEntry
 
 
@@ -31,7 +38,7 @@ class ContextEntry:
 class ContextPackProblem:
     """A non-fatal problem encountered during context pack assembly."""
 
-    kind: str  # "unknown-seed", "read-error"
+    kind: str  # "unknown-seed", "read-error", "parse-error"
     message: str
     concept_id: str = ""
     path: Path | None = None
@@ -68,6 +75,7 @@ def build_context_pack(
     budget_chars: int | None = None,
     where: Sequence[tuple[str, str]] = (),
     exclude: Sequence[tuple[str, str]] = (),
+    skip_sections: Sequence[str] = (),
 ) -> ContextPack:
     """Build a deterministic context pack from seed concept IDs.
 
@@ -81,6 +89,12 @@ def build_context_pack(
     Problems are returned for unknown seeds and file-read errors.  Budget
     omissions and read errors are reported via ``omitted_concept_ids``;
     read errors are also reported in ``problems``.
+
+    ``skip_sections`` excludes links under exactly matching level-2 headings
+    from traversal in either direction, without changing document content.
+    Names use the case-sensitive heading text without emphasis or code markup.
+    Unreadable sources needed for traversal produce a problem and their links
+    are not followed.
 
     ``where`` and ``exclude`` are ``(key, value)`` frontmatter filters applied
     to graph-expanded concepts before budget trimming; seeds are always kept.
@@ -110,8 +124,37 @@ def build_context_pack(
     problems: list[ContextPackProblem] = list(seed_problems)
 
     outbound_adj, inbound_adj = _build_adjacency_maps(resolved_graph.links)
+    section_names = set(skip_sections)
+    section_problems: dict[str, ContextPackProblem] = {}
+
+    @cache
+    def skipped_targets(source: str) -> set[str] | None:
+        """Classify a source only when traversal needs one of its edges."""
+        entry = concept_index[source]
+        try:
+            return skipped_section_targets(entry, section_names)
+        except (OSError, UnicodeDecodeError, DocumentParseError) as exc:
+            kind = (
+                "parse-error" if isinstance(exc, DocumentParseError) else "read-error"
+            )
+            section_problems[source] = ContextPackProblem(
+                kind, str(exc), source, entry.path
+            )
+            return None
+
+    def allowed(source: str, href: str) -> bool:
+        if not section_names:
+            return True
+        skipped = skipped_targets(source)
+        return skipped is not None and href not in skipped
+
     discovered, seed_order = _expand_from_seeds(
-        valid_seeds, outbound_adj, inbound_adj, depth, direction
+        valid_seeds,
+        outbound_adj,
+        inbound_adj,
+        depth,
+        direction,
+        allowed,
     )
 
     ordered_ids = sorted(
@@ -125,7 +168,10 @@ def build_context_pack(
     entries, omitted, read_error_problems = _assemble_entries(
         ordered_ids, discovered, concept_index, budget_chars
     )
-    problems.extend(read_error_problems)
+    problems.extend(section_problems.values())
+    problems.extend(
+        p for p in read_error_problems if p.concept_id not in section_problems
+    )
 
     return ContextPack(
         bundle_name=resolved_graph.bundle_name,
@@ -164,30 +210,33 @@ def _resolve_seeds(
     return valid_seeds, problems
 
 
+_Adjacency = dict[str, list[tuple[str, str]]]
+
+
 def _build_adjacency_maps(
     links: Sequence[ConceptLink],
-) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """Build outbound and inbound adjacency maps from bundle graph links,
-    skipping links whose target_concept_id is unresolved."""
-    outbound_adj: dict[str, list[str]] = {}
-    inbound_adj: dict[str, list[str]] = {}
+) -> tuple[_Adjacency, _Adjacency]:
+    """Index each resolved neighbour with the href used to reach it."""
+    outbound_adj: _Adjacency = {}
+    inbound_adj: _Adjacency = {}
     for link in links:
         if link.target_concept_id is not None:
             outbound_adj.setdefault(link.source_concept_id, []).append(
-                link.target_concept_id
+                (link.target_concept_id, link.target)
             )
             inbound_adj.setdefault(link.target_concept_id, []).append(
-                link.source_concept_id
+                (link.source_concept_id, link.target)
             )
     return outbound_adj, inbound_adj
 
 
 def _expand_from_seeds(
     valid_seeds: list[str],
-    outbound_adj: dict[str, list[str]],
-    inbound_adj: dict[str, list[str]],
+    outbound_adj: _Adjacency,
+    inbound_adj: _Adjacency,
     depth: int,
     direction: Literal["outbound", "inbound", "both"],
+    allowed: Callable[[str, str], bool],
 ) -> tuple[
     dict[str, tuple[int, Literal["seed", "outbound-link", "backlink"]]],
     dict[str, int],
@@ -207,13 +256,13 @@ def _expand_from_seeds(
         next_frontier: list[str] = []
         for current_id in frontier:
             if direction != "inbound":
-                for nid in outbound_adj.get(current_id, []):
-                    if nid not in discovered:
+                for nid, href in outbound_adj.get(current_id, []):
+                    if nid not in discovered and allowed(current_id, href):
                         discovered[nid] = (d, "outbound-link")
                         next_frontier.append(nid)
             if direction != "outbound":
-                for nid in inbound_adj.get(current_id, []):
-                    if nid not in discovered:
+                for nid, href in inbound_adj.get(current_id, []):
+                    if nid not in discovered and allowed(nid, href):
                         discovered[nid] = (d, "backlink")
                         next_frontier.append(nid)
         frontier = sorted(next_frontier)

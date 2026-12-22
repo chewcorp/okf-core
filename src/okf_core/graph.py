@@ -627,6 +627,40 @@ def _graph_problem(
     )
 
 
+def skipped_section_targets(entry: ConceptManifestEntry, names: set[str]) -> set[str]:
+    """Return hrefs found only under named level-2 headings in this source.
+
+    Graph edges have no section metadata. A second occurrence outside a
+    skipped section or a frontmatter path still permits traversal.
+    """
+    kept = {
+        _MARKDOWN.normalizeLink(ref)
+        for ref in _path_field_references(entry.frontmatter)
+    }
+    skipped: set[str] = set()
+    # Use the graph extractor's CommonMark rules, including its table behavior.
+    tokens = _MARKDOWN.parse(entry.body)
+    # Each container inherits its parent's section until its own heading.
+    sections = [kept]
+    for index, token in enumerate(tokens):
+        if token.type == "heading_open" and token.tag in {"h1", "h2"}:
+            title = "".join(
+                " " if child.type in {"softbreak", "hardbreak"} else child.content
+                for child in tokens[index + 1].children or ()
+                if child.type in {"text", "code_inline", "softbreak", "hardbreak"}
+            )
+            sections[-1] = skipped if token.tag == "h2" and title in names else kept
+        if token.nesting == 1:
+            sections.append(sections[-1])
+        elif token.nesting == -1:
+            sections.pop()
+        elif token.type == "inline":
+            for child in token.children or ():
+                if child.type == "link_open":
+                    sections[-1].add(cast(str, child.attrGet("href")))
+    return skipped - kept
+
+
 def _merge_path_field_links(
     bundle: BundleConfig,
     entry: ConceptManifestEntry,

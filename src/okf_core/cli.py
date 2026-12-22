@@ -847,6 +847,13 @@ def _parse_frontmatter_filters(
     help="Drop graph-expanded concepts whose frontmatter KEY equals VALUE. "
     "Repeat to drop any match. Seeds are always kept.",
 )
+@click.option(
+    "--skip-section",
+    "skip_sections",
+    multiple=True,
+    metavar="NAME",
+    help="Skip links under a level-2 heading with this exact text during expansion. Repeat to skip multiple sections.",
+)
 def context_cmd(
     config_path: str | None,
     bundle_name: str,
@@ -856,6 +863,7 @@ def context_cmd(
     budget_chars: int | None,
     where: tuple[tuple[str, str], ...],
     exclude: tuple[tuple[str, str], ...],
+    skip_sections: tuple[str, ...],
 ) -> None:
     """Build a deterministic context pack from seed concept IDs.
 
@@ -872,6 +880,7 @@ def context_cmd(
         budget_chars=budget_chars,
         where=where,
         exclude=exclude,
+        skip_sections=skip_sections,
     )
 
     result = {
