@@ -23,11 +23,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The runner's own Chrome serves the browser tests.
       - name: Install package
         run: python -m pip install -e ".[test,browser]"
-
-      - name: Install Chromium
-        run: python -m playwright install --with-deps chromium
 
       - name: Run changed tests with and without the change
         run: python .github/scripts/check_new_tests.py result

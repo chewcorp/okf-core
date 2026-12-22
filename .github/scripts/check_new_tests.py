@@ -36,6 +36,7 @@ class Result:
     title: str
     proving: tuple[str, ...] = ()
     absent: tuple[str, ...] = ()
+    broken: tuple[str, ...] = ()
 
 
 def git(repo: Path, *args: str) -> str:
@@ -47,7 +48,10 @@ def git(repo: Path, *args: str) -> str:
 
 
 def run_tests(tree: Path, files: list[str]) -> dict[str, tuple[str, str]]:
-    """Return each test's outcome (pass, fail or skip) and failure message."""
+    """Return each test's outcome (pass, fail or skip) and failure message.
+
+    Empty when pytest couldn't start, for example on a broken conftest.
+    """
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder) / "report.xml"
         command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
@@ -61,7 +65,8 @@ def run_tests(tree: Path, files: list[str]) -> dict[str, tuple[str, str]]:
             text=True,
         )
         if not report.exists():
-            raise RuntimeError(f"pytest wrote no report:\n{done.stdout}{done.stderr}")
+            print(done.stdout, done.stderr)
+            return {}
         cases = list(ElementTree.parse(report).getroot().iter("testcase"))
     outcomes = {}
     for case in cases:
@@ -78,9 +83,12 @@ def run_tests(tree: Path, files: list[str]) -> dict[str, tuple[str, str]]:
 
 def compare(new: dict[str, tuple[str, str]], old: dict[str, tuple[str, str]]) -> Result:
     """Judge the outcomes with the change against those without it."""
+    if not new:
+        return Result("failure", "The changed tests didn't run with the change")
     broken = sorted(name for name, (state, _) in new.items() if state == "fail")
     if broken:
-        return Result("failure", f"{len(broken)} changed tests fail with the change")
+        title = f"{len(broken)} changed tests fail with the change"
+        return Result("failure", title, broken=tuple(broken))
     proving: list[str] = []
     absent: list[str] = []
     for name, (state, _) in sorted(new.items()):
@@ -110,7 +118,14 @@ def check(repo: Path) -> Result:
         old_tree = Path(folder) / "old"
         git(repo, "worktree", "add", "--detach", str(old_tree), "HEAD^1")
         try:
-            git(old_tree, "checkout", git(repo, "rev-parse", "HEAD"), "--", "tests")
+            git(
+                old_tree,
+                "checkout",
+                "--no-overlay",
+                git(repo, "rev-parse", "HEAD"),
+                "--",
+                "tests",
+            )
             old = run_tests(old_tree, files)
         finally:
             git(repo, "worktree", "remove", "--force", str(old_tree))
@@ -123,6 +138,7 @@ def summary(result: Result, repo: Path) -> str:
     base = git(repo, "rev-parse", "--short", "HEAD^1")
     lines = [f"Ran on {change} combined with {base}, against {base} alone."]
     for heading, names in (
+        ("Fail with the change", result.broken),
         ("Fail without the change", result.proving),
         ("Fail only because the code is new", result.absent),
     ):

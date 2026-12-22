@@ -125,9 +125,18 @@ def test_old_code_checkout_is_removed(repo: Path) -> None:
     assert len(trees.stdout.splitlines()) == 1
 
 
-def test_a_crashed_test_run_is_an_error(repo: Path) -> None:
+def test_a_test_run_that_cannot_start_is_a_failure(repo: Path) -> None:
     broken = {"src/calc.py": _FIXED, "tests/test_calc.py": _OLD_TEST + "\n"}
     _merge(repo, {**broken, "tests/conftest.py": "raise RuntimeError('no')\n"})
 
-    with pytest.raises(RuntimeError, match="pytest wrote no report"):
-        check_new_tests.check(repo)
+    result = check_new_tests.check(repo)
+
+    assert result.conclusion == "failure"
+    assert result.title == "The changed tests didn't run with the change"
+
+
+def test_a_conftest_that_needs_the_new_code_is_weak_evidence(repo: Path) -> None:
+    files = {"src/new.py": "ONE = 1\n", "tests/conftest.py": "import new\n"}
+    _merge(repo, {**files, "tests/test_calc.py": _OLD_TEST + "\n"})
+
+    assert check_new_tests.check(repo).title.startswith("Weak:")
