@@ -36,6 +36,8 @@ stable_id_field = "id"
 profile = "standard"
 ```
 
+A bundle’s optional `plugins` list runs Python code. Use only trusted configurations. See README.md for local hook plugins.
+
 A named bundle may declare an upstream with `[bundles.<name>.source]`. See README.md for the keys and rules. Loading the table does not fetch or pin.
 
 ## 3. Core Integration Commands

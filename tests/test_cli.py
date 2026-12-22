@@ -238,6 +238,79 @@ def test_scan_unknown_bundle_exits_2(tmp_path: Path) -> None:
     assert result.exit_code == 2
 
 
+@pytest.mark.parametrize("entry", ["scan_plugin", "scan_plugin:ScanPlugin"])
+def test_scan_loads_local_plugin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    monkeypatch.syspath_prepend(Path(__file__).parent / "fixtures" / "plugins")
+    config = tmp_path / "okf-core.toml"
+    config.write_text(
+        f'[bundles.default]\nplugins = ["{entry}"]\nokf_cache_dir = ".cache"\n',
+        encoding="utf-8",
+    )
+    _write_concept(tmp_path / "example.md", title="Example")
+
+    result = _runner().invoke(cli, ["scan", "--config", str(config)])
+
+    assert result.exit_code == 0
+    assert (tmp_path / "scan-started").exists()
+    assert (tmp_path / ".cache").is_dir()
+    assert json.loads(result.stdout)["concepts"][0]["concept_id"] == "example"
+
+
+def test_scan_empty_plugins_matches_omitted(tmp_path: Path) -> None:
+    config = tmp_path / "okf-core.toml"
+    _write_concept(tmp_path / "example.md", title="Example")
+    args = ["scan", "--config", str(config)]
+    config.write_text("[bundles.default]\n", encoding="utf-8")
+    baseline = _runner().invoke(cli, args)
+    config.write_text("[bundles.default]\nplugins = []\n", encoding="utf-8")
+    empty = _runner().invoke(cli, args)
+
+    assert baseline.exit_code == empty.exit_code == 0
+    assert empty.stdout == baseline.stdout
+    assert empty.stderr == baseline.stderr
+
+
+@pytest.mark.parametrize("command", ["scan", "graph", "graph-repair"])
+@pytest.mark.parametrize(
+    "entry", ["missing_okf_plugin:Plugin", "okf_core.hooks:Missing", "okf_core.config"]
+)
+def test_bad_plugin_is_one_config_error(
+    tmp_path: Path, command: str, entry: str
+) -> None:
+    config = tmp_path / "okf-core.toml"
+    config.write_text(
+        f'[bundles.default]\nplugins = ["{entry}"]\nokf_cache_dir = ".cache"\n',
+        encoding="utf-8",
+    )
+    result = _runner().invoke(cli, [command, "--config", str(config)])
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert len(result.stderr.splitlines()) == 1
+    assert result.stderr.startswith(
+        f"Configuration error: Cannot load plugin {entry!r}"
+    )
+    assert not (tmp_path / ".cache").exists()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "[defaults]\nplugins = []",
+        '[bundles.default]\nplugins = "plugin"',
+        "[bundles.default]\nplugins = [1]",
+    ],
+)
+def test_plugins_require_bundle_string_list(tmp_path: Path, settings: str) -> None:
+    config = tmp_path / "okf-core.toml"
+    config.write_text(settings, encoding="utf-8")
+    result = _runner().invoke(cli, ["scan", "--config", str(config)])
+    assert result.exit_code == 2
+    assert "plugins" in result.stderr
+
+
 def test_scan_config_error_exits_2(tmp_path: Path) -> None:
     config_path = tmp_path / "bad.toml"
     config_path.write_text("[defaults]\nunknown_key = true\n", encoding="utf-8")
