@@ -257,12 +257,13 @@ def test_merge_state_holds(state: str, held: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("body", "apply", "off", "title", "merged"),
+    ("body", "apply", "off", "refused", "title", "tried"),
     [
-        (PROOF, True, [], "Merging", True),
-        (PROOF, False, [], "Would merge", False),
-        (PROOF, True, [{"number": 1}], "Would merge", False),
-        (PROOF.replace("green", "amber"), True, [], "Held for a person: door", False),
+        (PROOF, True, [], False, "Merged", True),
+        (PROOF, True, [], True, "GitHub refused", True),
+        (PROOF, False, [], False, "Would merge", False),
+        (PROOF, True, [{"number": 1}], False, "Would merge", False),
+        (PROOF.replace("green", "amber"), True, [], False, "Held for a person", False),
     ],
 )
 def test_judge_all_merges_only_what_nothing_holds(
@@ -270,14 +271,17 @@ def test_judge_all_merges_only_what_nothing_holds(
     body: str,
     apply: bool,
     off: list[dict[str, Any]],
+    refused: bool,
     title: str,
-    merged: bool,
+    tried: bool,
 ) -> None:
     writes: list[tuple[str, dict[str, Any]]] = []
 
     def api(path: str, method: str = "GET", data: dict[str, Any] | None = None) -> Any:
         if data is not None:
             writes.append((f"{method} {path}", data))
+            if refused and method == "PUT":
+                raise RuntimeError("405 not mergeable")
             return {}
         return pull(body=body)
 
@@ -295,12 +299,12 @@ def test_judge_all_merges_only_what_nothing_holds(
     monkeypatch.setattr(gate, "api", api)
     monkeypatch.setattr(gate, "pages", pages)
     monkeypatch.setattr(gate, "REVIEW_WAIT", timedelta(0))
-    assert gate.judge_all("o/r", apply) == 0
-    assert writes[0][1]["output"]["title"].startswith(title)
+    assert gate.judge_all("o/r", apply) == int(refused)
+    assert writes[-1][1]["output"]["title"].startswith(title)
     merges = [write for write in writes if write[0].startswith("PUT")]
     assert merges == (
         [("PUT repos/o/r/pulls/7/merge", {"sha": HEAD, "merge_method": "merge"})]
-        if merged
+        if tried
         else []
     )
 

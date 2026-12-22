@@ -302,22 +302,25 @@ def judge_all(repo: str, apply: bool) -> int:
         try:
             pull, checks, holds = judge(repo, number)
             head = pull["head"]["sha"]
+            detail = "\n".join(f"- {hold}" for hold in holds) or "Nothing holds it."
             if holds:
                 title = f"Held for a person: {holds[0]}"[:250]
-            elif apply:
-                title = "Merging: nothing holds it"
-            else:
+            elif not apply:
                 title = "Would merge: automatic merging is off"
-            detail = "\n".join(f"- {hold}" for hold in holds) or "Nothing holds it."
+            else:
+                title = "Merged: nothing held it"
+                try:
+                    # GitHub refuses if the head has moved since it was judged.
+                    api(
+                        f"repos/{repo}/pulls/{number}/merge",
+                        "PUT",
+                        {"sha": head, "merge_method": "merge"},
+                    )
+                except RuntimeError as error:
+                    title, detail = "GitHub refused the merge", str(error)
+                    failed = 1
             print(f"#{number} {title}\n{detail}")
             record(repo, head, checks, title, detail)
-            if apply and not holds:
-                # GitHub refuses if the head has moved since it was judged.
-                api(
-                    f"repos/{repo}/pulls/{number}/merge",
-                    "PUT",
-                    {"sha": head, "merge_method": "merge"},
-                )
         except RuntimeError as error:
             print(f"#{number} could not be judged: {error}", file=sys.stderr)
             failed = 1

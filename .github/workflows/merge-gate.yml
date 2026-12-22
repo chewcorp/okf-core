@@ -1,12 +1,11 @@
 name: Merge gate
 
 # Each run judges every open pull request, so events only decide how soon.
-# The schedule catches what sends no event, such as a resolved review comment.
+# The schedule catches the rest, such as a review or a resolved comment. A
+# pull_request_review trigger would run the pull request's own copy of this file.
 on:
   pull_request_target:
     types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
-  pull_request_review:
-    types: [submitted, dismissed]
   check_run:
     types: [completed]
   workflow_run:
