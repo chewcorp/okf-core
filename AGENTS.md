@@ -198,8 +198,13 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   followed by instructions for when X is unavailable).
 - Updates to `main` must happen through pull requests only.
 - Do not close story issues until the implementation PR has merged.
-- Every pull request description has a line `Door: green`, `amber` or `red`,
-  copied from the card. The merge gate holds a pull request without it.
+- Before you write a change, name the check that will show it works. For a fix,
+  see that check fail without the change, then pass with it. Run whatever `main`
+  will run after the merge.
+- In the pull request description, copy the card's `Door` line: `Door: green`,
+  `amber` or `red`. Then say in plain sentences how you checked the change and
+  what still runs after the merge. The merge gate reads only the door, and holds
+  a pull request without one.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
   them from one shared sequence, and issues and PRs do not have a stable
   one-to-one relationship. Link work explicitly with `Closes #N`, `Refs #N`, or
