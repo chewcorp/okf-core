@@ -101,11 +101,11 @@ def door_holds(body: str) -> list[str]:
     """Return a hold unless the pull request's ``Door:`` line is green."""
     text = CODE_BLOCK.sub("", body.replace("\r\n", "\n"))
     text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
-    if not DOOR.search(text):
-        return ["no 'Door:' line saying green, amber or red, as on the card"]
     # The whole body too, so nothing that hides text can hide an amber or red door.
-    doors = {door.lower() for door in DOOR.findall(f"{text}\n{body}")}
-    return [f"door is {door}" for door in sorted(doors - {"green"})]
+    doors = {door.lower() for door in DOOR.findall(f"{text}\n{body}")} - {"green"}
+    if not doors and not DOOR.search(text):
+        return ["no 'Door:' line saying green, amber or red, as on the card"]
+    return [f"door is {door}" for door in sorted(doors)]
 
 
 def _verdict(reviews: list[dict[str, Any]], name: str, head: str) -> str | None:
