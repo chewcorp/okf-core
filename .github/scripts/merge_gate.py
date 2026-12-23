@@ -26,7 +26,8 @@ from typing import Any
 CHECK = "merge-gate"
 JOB = "judge-open-prs"
 OFF_LABEL = "merge-gate-off"
-DOOR = re.compile(r"^\W*door\s*:(.*)$", re.IGNORECASE | re.MULTILINE)
+DOOR = re.compile(r"door\s*:(.*)", re.IGNORECASE)
+GREEN_DOOR = re.compile(r"^\W*door\s*:\s*green\W*$", re.IGNORECASE | re.MULTILINE)
 MAX_LINES = 500
 MAX_FILES = 100
 REVIEW_WAIT = timedelta(hours=1)
@@ -95,11 +96,14 @@ def content_holds(pull: dict[str, Any], files: list[dict[str, Any]]) -> list[str
 
 
 def door_holds(text: str) -> list[str]:
-    """Return holds unless every ``Door:`` line a reader sees says only green."""
-    doors = {door.strip(" .").lower() for door in DOOR.findall(text)}
-    if not doors:
+    """Return holds unless a line a reader sees is a green door and no door differs.
+
+    GitHub's text can join two lines, so a door that isn't green counts anywhere.
+    """
+    doors = {door.strip(" .").lower() for door in DOOR.findall(text)} - {"green"}
+    if not doors and not GREEN_DOOR.search(text):
         return ["no 'Door:' line saying green, amber or red, as on the card"]
-    return [f"door is {door or 'blank'}" for door in sorted(doors - {"green"})]
+    return [f"door is {door or 'blank'}" for door in sorted(doors)]
 
 
 def _verdict(reviews: list[dict[str, Any]], name: str, head: str) -> str | None:

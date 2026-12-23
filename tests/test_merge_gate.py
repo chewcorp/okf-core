@@ -86,6 +86,11 @@ APPROVED = [review("devin-review[bot]", "APPROVED")]
         ("Door: green\nDoor: red", ["door is red"]),
         ("Door: green\nDoor: red (merging)", ["door is red (merging)"]),
         ("Door: green or red", ["door is green or red"]),
+        ("Door: green\nSome textDoor: red", ["door is red"]),
+        (
+            "Text Door: green",
+            ["no 'Door:' line saying green, amber or red, as on the card"],
+        ),
         ("Door:", ["door is blank"]),
         ("", ["no 'Door:' line saying green, amber or red, as on the card"]),
     ],
