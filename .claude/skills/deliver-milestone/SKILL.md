@@ -181,7 +181,7 @@ issue's branch/PR before the current one is merged.
 
 7. **Wait for merge — hard gate.** Per `AGENTS.md`, automated agents never
    merge their own PRs, and an issue isn't done until its PR has merged, by
-   the merge gate or a person. While waiting:
+   a person or the scheduled merge job. While waiting:
    - Handle CI failures and review comments as they arrive (via subscription
      events or your own re-checks), using the same implementor/reviewer loop
      as steps 2 and 4 (re-running step 3's scoped pass first if it applies).
@@ -206,8 +206,8 @@ issue's branch/PR before the current one is merged.
      exactly as it does on implementation. When a commit on this PR fixed the
      finding, the paragraph is followed by `Fixed in <commit>` on a line of its
      own, naming a commit newer than the finding. When no code change is
-     needed, it gives the evidence and stops: the merge gate then holds the PR
-     until the coordinator rules. Never write a `Coordinator ruling:` line.
+     needed, it gives the evidence and stops: the thread stays open, which
+     holds the PR until the coordinator rules. Never write a `Coordinator ruling:` line.
    - **Verdict wiring** — `not-fixed`: dispatch `milestone-implementor` with
      the finding (the existing path above, unchanged), re-running step 3's
      scoped pass and step 4 review if applicable, then re-dispatch the
@@ -251,7 +251,7 @@ When scope discovery returns zero open issues for the milestone:
 
 ## Do not
 
-- Do not force-push, merge PRs, or work around the merge gate.
+- Do not force-push, merge PRs, or mark your own PR as routine.
 - Do not batch more than one issue's work onto a single branch or PR.
 - Do not fabricate PR status — treat an issue as done only once GitHub
   confirms the merge.
