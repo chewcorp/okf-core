@@ -222,29 +222,23 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   works as a journal's peer reviewer would: check rigorously that the data
   supports each conclusion, but don't run it again or distrust the data, unless
   falsified data is ever found. If nothing runs, as with most documents, say so.
-- The merge gate reads only the door. Keep `Door: green` alone on its line: the
-  gate holds a pull request when anything follows it, such as a reason.
+- Write the door as one word, such as `Door: green`. Put any reason on its own
+  line.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
   them from one shared sequence, and issues and PRs do not have a stable
   one-to-one relationship. Link work explicitly with `Closes #N`, `Refs #N`, or
   `Part of #N` in PR bodies instead.
-- The `merge-gate` check judges every open pull request and either merges it or
-  names what holds it for a person. It merges only a green-door change of at
-  most 500 lines whose checks pass and which a platform that didn't write it has
-  reviewed on its last commit. Workflows,
-  agent instructions, decision records, `pyproject.toml`, credentials and
-  permissions always wait for a person. The rules are in
-  `.github/scripts/merge_gate.py`. The `hold` label, or any
-  comment from a person outside a review thread, holds a pull request.
-- Every review finding holds a pull request until its thread says how it ended,
-  on a line of its own. Closing the thread changes nothing, and a
-  person's reply after that line reopens the finding. An author who fixed
-  it writes `Fixed in <commit>`. An author who disagrees replies with the
-  evidence and stops there. The coordinator then writes `Coordinator ruling:`
-  followed by `fix`, `decline` or `defer` and the reason. Never write that line
-  about your own change. The gate ignores rulings from review bots. Agents share
-  a login, so it can't tell an author's ruling from the coordinator's, and it
-  lists every ruling on the `merge-gate` check for a person to see.
+- A person merges a pull request, or a scheduled job kept outside this
+  repository does. The job merges only a change that an agent who didn't write it
+  has read and marked as needing no decision, once its checks pass and no review
+  thread is open. Workflows, agent instructions, credentials and permissions
+  always wait for a person.
+- Answer every review finding in its thread. An author who fixed it says which
+  commit did and resolves the thread. An author who disagrees replies with the
+  evidence and leaves the thread open for the coordinator, who writes
+  `Coordinator ruling:` followed by `fix`, `decline` or `defer` and the reason.
+  The coordinator resolves the thread after `decline` or `defer`; after `fix`,
+  the author does once a commit fixes it. Never write that line about your own change.
 
 ## Automated Agent Rules
 
@@ -252,11 +246,10 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
 > Human contributors are not subject to these constraints and may use normal
 > Git and GitHub workflows at their discretion.
 
-- **Do not merge pull requests.** The merge gate or a person does. Do not call
+- **Do not merge pull requests.** A person or the scheduled job does. Do not call
   any merge API or CLI command on a PR.
-- **Do not set the repository variable `MERGE_GATE`.** It turns automatic merging
-  on, and it is a person's switch. To turn merging off, open an issue labelled
-  `merge-gate-off`. Anyone may do that, and only a person closes it.
+- **Do not mark your own pull request as routine.** An agent that didn't write it
+  decides that.
 - **Do not force-push** (`git push --force` or `--force-with-lease`). If a
   branch needs updating, push new commits instead.
 - **Start each issue on its own branch**, created fresh from `origin/main`:
