@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `just ci` now checks every GitHub Actions workflow with actionlint and ShellCheck, including in remote sessions. (CCP-1394)
+
 - Concurrent calls to `open_cache` can initialize a new cache without failing when another opener enables WAL. (CCP-1393)
 
 - The `okf serve` viewer retries broken-link checks on the next page after a failed manifest load, without requiring Refresh. (CCP-1301, #268)
