@@ -1,6 +1,6 @@
 <!-- What changed and why, with the card or issue it closes. -->
 
-Door: <!-- green, amber or red, copied from the card -->
+Door: <!-- green, amber or red, copied from the card, with nothing after it -->
 
 <!-- Proof, as AGENTS.md says:
 1. It ran for real: the command, the commit and what it did. For a fix, the fault first.
