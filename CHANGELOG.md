@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Concurrent calls to `open_cache` can initialize a new cache without failing when another opener enables WAL. (CCP-1393)
+
 - The `okf serve` viewer retries broken-link checks on the next page after a failed manifest load, without requiring Refresh. (CCP-1301, #268)
 
 - The `okf serve` viewer drops a page response that arrives after a newer navigation, so a slow page cannot replace the one the URL now points to. (CCP-1360)

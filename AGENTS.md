@@ -322,13 +322,52 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   ```
   This parses the workflow matrix from `.github/workflows/test.yml` and spins up containerized pytest checks to detect version incompatibilities before raising a pull request.
 
-<!-- kitchen-cook-block v8 (source: chewcorp/kitchen docs/cook-block.md; copy verbatim) -->
+<!-- kitchen-cook-block v19 (source: chewcorp/kitchen docs/cook-block.md; copy verbatim) -->
 
 ## Cook rules
 
 - Post your plan, then keep building in the same session. Do not wait for a
   "go". Exception: where this repo's AGENTS.md or plan skill requires human
   sign-off for a change's tier, wait for that sign-off on that change only.
+- When Codex is the cook, end every commit message with this trailer:
+  `Co-authored-by: chatgpt-codex-connector[bot] <199175422+chatgpt-codex-connector[bot]@users.noreply.github.com>`.
+  Preserve existing trailers. Other cooks keep their own.
+- **Proof.** Before you write the change, say what result would show it works. In
+  the pull request, copy the card's `Door` line, then show:
+
+  1. **It ran for real.** Run the changed thing the way its user or `main` will, on
+     the commit you want merged, and show what it did. For a fix, show the fault
+     first. A run against a stand-in for a real service doesn't count.
+  2. **Its rules hold,** if it changes merging, retries, routing, permissions,
+     deletion or the order of steps. State each rule in one sentence and check it
+     formally: with a model checker such as TLA+, naming the code each step stands
+     for, or over every reachable case of the real code, listing what you left out.
+     Remove what protects each rule and show the check fail. Repeat any break it
+     finds on the real code.
+  3. **What isn't shown, and why.** If the real run can only happen after merging,
+     do the closest safe run first, leave the merge to a person, and keep the card
+     open until the real output is on the pull request.
+
+  Show the evidence where the reader will see it. Put the log output, screenshot,
+  recording or model results in the pull request itself, with the command and
+  commit, or GitHub's own run, that produced them. Introduce each one, say what to
+  notice in it, and say which conclusion it supports. Write full sentences that
+  someone who hasn't seen the work can follow. The reviewer works as a journal's
+  peer reviewer would: check rigorously that the data supports each conclusion,
+  but don't run it again or distrust the data, unless falsified data is ever
+  found. If nothing runs, as with most documents, say so.
+- Unless the change is routine or its door is green, the merge is Russell's to
+  decide. Write the description so they can choose merge, send back or look closer
+  in about 30 seconds. Open with your
+  recommendation and the reason, put each piece of evidence under the conclusion it
+  supports, and end with what each choice leads to.
+  [Explaining a change](https://github.com/chewcorp/kitchen/blob/main/docs/explain-a-change.md)
+  says what counts as routine, and has the principles, a worked example and how to
+  add pictures. A routine or green change needs only its proof.
+- Write the pull request's door as one word, such as `Door: green`. If the card
+  gives a reason after it, put the reason on its own line.
+- Keep each PR to 500 changed lines. Land a larger card as linked small PRs, each
+  with its own proof, and list them in your plan.
 - If something blocks you, comment on the PR (or the Linear card if there is no
   PR yet). Say what blocks you, the options, and which one you recommend. Then
   carry on with every part that is not blocked. Never end a session on a
@@ -336,24 +375,33 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
 - Before writing a parser, encoder, or escaper, use an existing repo helper, the
   standard library, or an installed dependency. If none fits, name the closest
   API and show the input where it fails in the PR done-check.
-- Treat every review finding as a claim to test, not a fact. Before you change
-  code or reply, check the claimed behaviour with a test or against the live
-  system, and put that evidence in your reply. A finding that doesn't reproduce
-  is declined with that evidence, not fixed. If you can't check it, say so and
-  leave it for a human reviewer, unfixed. The held-for-a-human-reviewer reply
-  after the bot cap needs no check.
+- Treat every review finding as a claim, not a fact. First ask whether it
+  matters to what the card asked for and what the repository says it is for. If
+  it doesn't, decline it with that reason and write no test. If it does, check
+  that it is real. Fix a real one, with a test if the fix needs one. If you
+  can't tell, leave it for the rail's ruling. The held reply after the bot cap
+  needs no check.
+- Before fixing a finding, post one observable example of the supported
+  behaviour in the PR. Replay the whole path with existing tests or fixtures:
+  the failing case and one adjacent behaviour that must still work. When the
+  change is a rule (who owns a card, when to retry or reassign), replay the
+  rule you wrote, not only past cases: for each case give the starting state,
+  the evidence the reader sees, and who owns the work afterward. Real receipts
+  or a small table are enough.
 - Fix a reproduced finding only when the fix is in proportion. Judge how likely
   its trigger is in this repo's real use (one user, one machine, the normal
   workflow) and what a failure costs. If the trigger is rare and the failure is
   visible and fixed by a rerun or a manual step, don't add code: reply that it
   is declined as out of proportion, name the trigger and why it is rare, and
-  leave the thread for a human reviewer. Never add locks, retries or repair
+  leave the thread for the rail's ruling. Never add locks, retries or repair
   paths for concurrency or branch states nobody has hit.
   A broken config or unsupported layout is the caller's; document the intended
   setup instead of guarding against it. When Russell calls a guard unrealistic
   or out of proportion, remove the guard and its tests, not just the test.
 - A design that needs Russell to add a secret, token, permission or setting is
   his decision before you build it. Offer a design that needs no setup first.
+- If dispatch rules out a new login, probe the already-authorised seat first.
+  Report a missing host route instead of asking Russell to sign in again.
 - Don't start a card whose Linear `blocked by` card is not Done or Canceled,
   unless you are building that blocker too. Say so on the card and stop.
 - When a change builds on another unmerged PR in the same repo, link them as
@@ -363,22 +411,55 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   ready as soon as it is reviewable. The stack lands on main from its top PR
   with GitHub's stack merge, in dependency order. Never merge a child into its
   parent's branch or rely on branch deletion to retarget it.
-- A draft PR exists only while you run its checks in this session. Before the
-  session ends, mark it ready (green, merges into its base as it stands) or
+- Before you open a pull request, draft or not, run every check GitHub will run
+  on it, using the repository's check command where it has one. Open it only
+  when they pass, and name the command you ran. If a check can only run on
+  GitHub, open a draft, name that check, and mark it ready when it passes.
+  Passing checks are the minimum for opening a pull request. They don't show
+  that the work does what the card asked.
+- A draft PR exists only while a check that can only run on GitHub is running.
+  Before the session ends, mark it ready (green, merges into its base as it stands) or
   fix it. If it waits on something outside your stack, add that as a
   `blocked by` relation on the card and say so on the PR. Never close built
   work to tidy up, and never hand over a red PR.
+- In a handoff, state separately whether checks are green, the PR is
+  reviewable, it is mergeable, and live acceptance passed. If Linear or other
+  automation undrafts a PR, put it back in draft only if its cook deliberately
+  left it in draft because it still waits on something outside its own stack.
 - Answer every review finding on the GitHub PR, as a reply in its thread. Linear
   gets one line at most.
 - Resolve a thread only when you fixed what it raised. To decline, reply with
   the reason and leave the thread unresolved.
 - When a review bot flags code your own review fix just added, revert that fix
-  or hold the thread for a human; do not fix the fix.
-- Bot review cap: at most 3 push rounds that answer bot findings. After round 3,
-  stop pushing, and reply to any new bot finding that it is held for a human
-  reviewer. Comments from a human reviewer are always acted on and don't count
-  toward the cap.
-- Do not merge.
+  or hold the thread for the rail's ruling; do not fix the fix.
+- A held reply names the next owner: the rail or you for the next action, or
+  Russell for a named decision, with the reason and your recommendation.
+- A rail or coordinator ruling is bounded. Follow its named check and stop
+  condition. Take only the named outcome: one minimal patch for verified
+  blockers, revert a repair that widened the change, or decline or defer
+  without a patch. Reopen only with evidence that a later finding contradicts
+  the same acceptance example. A ruling does not reset the bot review cap.
+- When you add a retry after a stateful observation, replay the failed step,
+  not the observation.
+- If a GitHub write fails, leave the branch with the error and one retry for
+  the cook or rail. Don't ask Russell to do the write by hand.
+- Bot review cap: at most 3 bot rounds. A round gives every review bot on the
+  PR (Bugbot, Devin Review, Graphify) one chance to review its head: the head
+  when the PR opens, or the push that answered the previous round. It closes
+  when each bot has reviewed that head, or an hour after the round opened for a
+  bot that hasn't. Don't push mid-round: answer the whole round, every bot's
+  findings, in one push. A slow bot's review of that head belongs to that
+  round, not past the cap. Once round 3 has closed and is answered, by a push
+  or by replies, stop pushing, and reply to any new bot finding that it is held
+  for the rail's ruling. Comments from a human reviewer are always acted on and don't count
+  toward the cap. Always push a fix for a failed check, even after the
+  last round. It doesn't count either.
+- A pull request that changes only Markdown gets one bot round. Answer it in
+  one push, then stop. The rail reads later findings once. It acts only if the
+  text could cause a wrong merge, deployment, deletion or spend, or skip a
+  hold. It closes the rest with a one-line reason. If the rail orders a patch,
+  make it, even though you have stopped. It doesn't count as a round.
+- Do not merge. Where a repo has a merge gate, GitHub merges what passes it.
 - If this repo's AGENTS.md lacks the marker line above, or carries an older
   version of this block, add or replace this block verbatim in the story's own
   PR. Do not open a separate PR for it.

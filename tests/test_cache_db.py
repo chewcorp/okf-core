@@ -512,6 +512,49 @@ def test_concurrent_first_time_open_converges(tmp_path: Path) -> None:
     _assert_current_shape(cache_db_path(bundle))
 
 
+def test_open_waits_for_journal_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = _bundle(tmp_path, tmp_path / "cache")
+    blocker = sqlite3.connect(_db_path(bundle))
+    try:
+        blocker.execute("BEGIN IMMEDIATE;")
+        monkeypatch.setattr(cache_db, "sleep", lambda _: blocker.rollback())
+        conn = open_cache(bundle).connect()
+        try:
+            assert conn.execute("PRAGMA journal_mode;").fetchone() == ("wal",)
+            assert conn.execute("PRAGMA busy_timeout;").fetchone() == (30000,)
+        finally:
+            conn.close()
+    finally:
+        blocker.close()
+
+
+def test_journal_upgrade_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = _bundle(tmp_path, tmp_path / "cache")
+    blocker = sqlite3.connect(_db_path(bundle))
+    try:
+        blocker.execute("BEGIN IMMEDIATE;")
+        monkeypatch.setattr(cache_db, "monotonic", iter([0, 30]).__next__)
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            open_cache(bundle)
+    finally:
+        blocker.close()
+
+
+def test_journal_upgrade_propagates_other_errors(tmp_path: Path) -> None:
+    path = tmp_path / "readonly.db"
+    path.touch()
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            cache_db._enable_wal(conn)
+    finally:
+        conn.close()
+
+
 def test_connect_applies_shared_connection_settings(tmp_path: Path) -> None:
     bundle = _bundle(tmp_path, tmp_path / "cache")
     conn = open_cache(bundle).connect()

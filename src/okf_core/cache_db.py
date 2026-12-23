@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Final
 
 from okf_core.config import BundleConfig
@@ -329,6 +330,34 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """Wait for competing journal changes before starting any transaction.
+
+    SQLite can return SQLITE_BUSY immediately when upgrading a read lock
+    to switch journal modes. Use one deadline for the pragma so individual
+    attempts cannot each consume another full busy timeout.
+    """
+    conn.execute("PRAGMA busy_timeout = 0;")
+    deadline = monotonic() + _BUSY_TIMEOUT_MS / 1000
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL;")
+            break
+        except sqlite3.OperationalError as exc:
+            # Python 3.10 lacks sqlite_errorname.
+            name = getattr(exc, "sqlite_errorname", None)
+            if not (
+                (name is not None and name.startswith("SQLITE_BUSY"))
+                or (name is None and str(exc) == "database is locked")
+            ):
+                raise
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise
+            sleep(min(0.01, remaining))
+    conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS};")
+
+
 def _connect_configured(db_path: Path) -> sqlite3.Connection:
     """Connection for reading and writing cache rows.
 
@@ -338,9 +367,13 @@ def _connect_configured(db_path: Path) -> sqlite3.Connection:
     its links.
     """
     conn = _connect(db_path)
-    conn.execute("PRAGMA journal_mode = WAL;")
-    conn.execute("PRAGMA synchronous = NORMAL;")
-    conn.execute("PRAGMA foreign_keys = ON;")
+    try:
+        _enable_wal(conn)
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
