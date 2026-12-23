@@ -218,8 +218,10 @@ issue's branch/PR before the current one is merged.
    - Post that reply verbatim to the comment thread — no
      re-reading the underlying finding, no re-deriving or editing the
      subagent's wording — explaining the reasoning for the fix, or for not
-     making one, rather than pushing silently. Drop the investigation detail
-     from context immediately after posting.
+     making one, rather than pushing silently. Then resolve the thread if a
+     commit on this PR fixed the finding; otherwise leave it open for the
+     coordinator. Drop the investigation detail from context immediately
+     after posting.
    - Separately — and regardless of whether the finding arrived via webhook
      or your own re-check — once it has been triaged and actioned (fixed,
      replied-and-refuted, or explicitly deferred), discard the original

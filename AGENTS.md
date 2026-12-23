@@ -237,7 +237,8 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   commit did and resolves the thread. An author who disagrees replies with the
   evidence and leaves the thread open for the coordinator, who writes
   `Coordinator ruling:` followed by `fix`, `decline` or `defer` and the reason.
-  Never write that line about your own change.
+  The coordinator resolves the thread after `decline` or `defer`; after `fix`,
+  the author does once a commit fixes it. Never write that line about your own change.
 
 ## Automated Agent Rules
 
