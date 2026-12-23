@@ -214,10 +214,14 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
      merging, do the closest safe run first, leave the merge to a person, and
      keep the card open until the real output is on the pull request.
 
-  Give the command and commit, or GitHub's own run, so someone else can repeat
-  it. Before it merges, an agent that didn't write it repeats parts 1 and 2, or
-  opens GitHub's run, and says what it saw. If nothing runs, as with most
-  documents, say so.
+  Show the evidence where the reader will see it. Put the log output,
+  screenshot, recording or model results in the pull request itself, with the
+  command and commit, or GitHub's own run, that produced them. Introduce each
+  one, say what to notice in it, and say which conclusion it supports. Write
+  full sentences that someone who hasn't seen the work can follow. The reviewer
+  works as a journal's peer reviewer would: check rigorously that the data
+  supports each conclusion, but don't run it again or distrust the data, unless
+  falsified data is ever found. If nothing runs, as with most documents, say so.
 - The merge gate reads only the door. Keep `Door: green` alone on its line: the
   gate holds a pull request when anything follows it, such as a reason.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
