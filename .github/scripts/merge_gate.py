@@ -26,10 +26,7 @@ from typing import Any
 CHECK = "merge-gate"
 JOB = "judge-open-prs"
 OFF_LABEL = "merge-gate-off"
-DOOR = re.compile(
-    r"^(?:[-*] +)?\**Door:\**[ \t]*[`*]*(green|amber|red)[`*.]*[ \t\r]*$",
-    re.IGNORECASE | re.MULTILINE,
-)
+DOOR = re.compile(r"^\W*door\s*:(.*)$", re.IGNORECASE | re.MULTILINE)
 MAX_LINES = 500
 MAX_FILES = 100
 REVIEW_WAIT = timedelta(hours=1)
@@ -97,15 +94,12 @@ def content_holds(pull: dict[str, Any], files: list[dict[str, Any]]) -> list[str
     return holds
 
 
-def door_holds(body: str) -> list[str]:
-    """Return a hold unless the pull request's ``Door:`` line is green."""
-    text = CODE_BLOCK.sub("", body.replace("\r\n", "\n"))
-    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
-    # The whole body too, so nothing that hides text can hide an amber or red door.
-    doors = {door.lower() for door in DOOR.findall(f"{text}\n{body}")} - {"green"}
-    if not doors and not DOOR.search(text):
+def door_holds(text: str) -> list[str]:
+    """Return holds unless every ``Door:`` line a reader sees says only green."""
+    doors = {door.strip(" .").lower() for door in DOOR.findall(text)}
+    if not doors:
         return ["no 'Door:' line saying green, amber or red, as on the card"]
-    return [f"door is {door}" for door in sorted(doors)]
+    return [f"door is {door or 'blank'}" for door in sorted(doors - {"green"})]
 
 
 def _verdict(reviews: list[dict[str, Any]], name: str, head: str) -> str | None:
@@ -266,7 +260,9 @@ def merge_state_holds(state: str) -> list[str]:
 
 def api(path: str, method: str = "GET", data: dict[str, Any] | None = None) -> Any:
     """Call the GitHub REST API with the ``gh`` command."""
-    command = ["gh", "api", path, "--method", method]
+    # "full" adds body_text: the text as GitHub shows it to a reader.
+    accept = "Accept: application/vnd.github.full+json"
+    command = ["gh", "api", path, "--method", method, "--header", accept]
     if data is not None:
         command += ["--input", "-"]
     result = subprocess.run(
@@ -294,8 +290,8 @@ def pages(path: str, key: str | None = None) -> list[dict[str, Any]]:
         page += 1
 
 
-def judge(repo: str, number: int) -> tuple[str, list[str], list[str]]:
-    """Return the commit judged, everything holding it, and what else to show."""
+def judge(repo: str, number: int) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Return the pull request, everything holding it, and what else to show."""
     path = f"repos/{repo}/pulls/{number}"
     pull = api(path)
     if pull["mergeable_state"] == "unknown":  # GitHub computes it on first read
@@ -311,14 +307,14 @@ def judge(repo: str, number: int) -> tuple[str, list[str], list[str]]:
     unanswered, rulings = finding_holds(threads, commits)
     holds = (
         content_holds(pull, pages(f"{path}/files"))
-        + door_holds(pull["body"] or "")
+        + door_holds(pull["body_text"] or "")
         + (["a person commented on it"] if any(map(from_person, said)) else [])
         + unanswered
         + ci_holds(checks)
         + review_holds(wrote, head, reviews, checks, datetime.now(timezone.utc))
         + merge_state_holds(pull["mergeable_state"])
     )
-    return head, holds, rulings + crashed_reviewers(checks)
+    return pull, holds, rulings + crashed_reviewers(checks)
 
 
 def record(repo: str, head: str, title: str, detail: str) -> None:
@@ -343,17 +339,27 @@ def record(repo: str, head: str, title: str, detail: str) -> None:
     )
 
 
+def switched_off(repo: str) -> bool:
+    """Whether an open issue turns merging off."""
+    return bool(pages(f"repos/{repo}/issues?state=open&labels={OFF_LABEL}"))
+
+
 def decide(repo: str, number: int, apply: bool) -> tuple[str, str, str]:
     """Merge one pull request if nothing holds it; return its commit and verdict."""
-    head, holds, notes = judge(repo, number)
+    pull, holds, notes = judge(repo, number)
+    head = pull["head"]["sha"]
     detail = "\n".join(f"- {line}" for line in holds + notes)
     if holds:
         return head, f"Held for a person: {holds[0]}", detail
     if not apply:
         return head, "Would merge: automatic merging is off", detail
-    # GitHub refuses if the head has moved since it was judged.
+    path = f"repos/{repo}/pulls/{number}"
+    # Judging takes seconds, and GitHub's merge call checks only the commit. So look
+    # again last thing: a comment, label or edit since then changes updated_at.
+    if switched_off(repo) or api(path)["updated_at"] != pull["updated_at"]:
+        return head, "Held until the next run: it changed while being judged", detail
     api(
-        f"repos/{repo}/pulls/{number}/merge",
+        f"{path}/merge",
         "PUT",
         {"sha": head, "merge_method": "merge"},
     )
@@ -363,7 +369,7 @@ def decide(repo: str, number: int, apply: bool) -> tuple[str, str, str]:
 def judge_all(repo: str, apply: bool) -> int:
     """Judge every open pull request into main; return 1 if any call failed."""
     failed = 0
-    if apply and pages(f"repos/{repo}/issues?state=open&labels={OFF_LABEL}"):
+    if apply and switched_off(repo):
         print(f"An open {OFF_LABEL} issue turns merging off")
         apply = False
     for item in pages(f"repos/{repo}/pulls?state=open&base=main"):

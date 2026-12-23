@@ -219,7 +219,8 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   opens GitHub's run, and says what it saw. If nothing runs, as with most
   documents, say so.
 - The merge gate reads only the door. Keep `Door: green` alone on its line: the
-  gate holds a pull request when anything follows it, such as a reason.
+  gate holds a pull request when anything follows it, such as a reason, or when
+  any other line starting `Door:` doesn't say green, even in an example.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
   them from one shared sequence, and issues and PRs do not have a stable
   one-to-one relationship. Link work explicitly with `Closes #N`, `Refs #N`, or
