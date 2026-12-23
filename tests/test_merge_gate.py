@@ -86,6 +86,7 @@ APPROVED = [review("devin-review[bot]", "APPROVED")]
         ("Door: green or red", "no 'Door:' line"),
         ("", "no 'Door:' line"),
         ("```\nDoor: green\n```", "no 'Door:' line"),
+        ("<!-- never closed\nDoor: green", "no 'Door:' line"),
         ("<!--\nDoor: green\n```\n-->\nDoor: red", "door is red"),
     ],
 )

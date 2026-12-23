@@ -198,13 +198,27 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   followed by instructions for when X is unavailable).
 - Updates to `main` must happen through pull requests only.
 - Do not close story issues until the implementation PR has merged.
-- Before you write a change, name the check that will show it works. For a fix,
-  see that check fail without the change, then pass with it. Run whatever `main`
-  will run after the merge.
-- In the pull request description, copy the card's `Door` line: `Door: green`,
-  `amber` or `red`. Then say in plain sentences how you checked the change and
-  what still runs after the merge. The merge gate reads only the door, and holds
-  a pull request without one.
+- **Proof.** Before you write the change, say what result would show it works.
+  In the pull request, copy the card's `Door` line, then show:
+
+  1. **It ran for real.** Run the changed thing the way its user or `main` will,
+     on the commit you want merged, and show what it did. For a fix, show the
+     fault first. A run against a stand-in for a real service doesn't count.
+  2. **Its rules hold,** if it changes merging, retries, routing, permissions,
+     deletion or the order of steps. State each rule in one sentence and check
+     it formally: with a model checker such as TLA+, naming the code each step
+     stands for, or over every reachable case of the real code, listing what you
+     left out. Remove what protects each rule and show the check fail. Repeat
+     any break it finds on the real code.
+  3. **What isn't shown, and why.** If the real run can only happen after
+     merging, do the closest safe run first, leave the merge to a person, and
+     keep the card open until the real output is on the pull request.
+
+  Give the command and commit, or GitHub's own run, so someone else can repeat
+  it. Before it merges, an agent that didn't write it repeats parts 1 and 2, or
+  opens GitHub's run, and says what it saw. If nothing runs, as with most
+  documents, say so.
+- The merge gate reads only the door, and holds a pull request without one.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
   them from one shared sequence, and issues and PRs do not have a stable
   one-to-one relationship. Link work explicitly with `Closes #N`, `Refs #N`, or
