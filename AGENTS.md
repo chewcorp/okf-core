@@ -17,7 +17,7 @@ consume `okf-core`.
   ```sh
   python3 -m venv .venv
   source .venv/bin/activate
-  python -m pip install -e ".[test,dev]"
+  python -m pip install -e ".[test,dev,actionlint]"
   ```
 
 ## Project Shape
@@ -291,13 +291,13 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
 - **Static Analysis**: During development, use `just lint` to run ruff and mypy, and `just lint-actions` to run actionlint on workflow files:
   ```sh
   just lint          # ruff + mypy
-  just lint-actions  # actionlint (skipped automatically in Claude cloud instances)
-  # or without just (requires venv activated or using venv binaries directly):
+  just lint-actions  # actionlint with ShellCheck
+  # or without just (activate .venv first):
   python -m ruff check src tests .github/scripts/
   python -m mypy src tests .github/scripts/ --ignore-missing-imports
-  .venv/bin/actionlint .github/workflows/*.yml
+  actionlint
   ```
-  `ruff` checks Python style and common bugs in the codebase and scripts, including cyclomatic complexity (`C901`, `max-complexity = 14`) and unused function/method arguments (`ARG`, with `ignore-variadic-names` so a `*args`/`**kwargs` catch-all isn't flagged); `mypy` checks types; `actionlint` validates GitHub Actions workflow YAML. `actionlint` is in the `.[actionlint]` optional dep group (installed automatically by `just install` unless a system `actionlint` is found on PATH). Note: `just lint` does not include the Black formatting check — use `just ci` before pushing.
+  `ruff` checks Python style and common bugs in the codebase and scripts, including cyclomatic complexity (`C901`, `max-complexity = 14`) and unused function/method arguments (`ARG`, with `ignore-variadic-names` so a `*args`/`**kwargs` catch-all isn't flagged); `mypy` checks types; `actionlint` validates GitHub Actions workflow YAML and uses ShellCheck from `.[dev]` for embedded shell scripts. `actionlint` is in the `.[actionlint]` optional dep group (installed automatically by `just install` unless a system `actionlint` is found on PATH). Note: `just lint` does not include the Black formatting check — use `just ci` before pushing.
 - **Complexity budget**: New or modified functions must stay at or under cyclomatic complexity 14 (enforced by `ruff`'s `C901`). Do not add `# noqa: C901` to new code — refactor instead, following the Code Structure section above (which is designed to keep new code under this budget from the first draft). If a function's complexity is genuinely essential (e.g. a hand-rolled parser/state machine where splitting would only relocate shared mutable state, not reduce it), a `# noqa: C901` is acceptable but must carry an inline comment naming the specific constraint — a bare `# noqa: C901` is not. As of this writing there are no `# noqa: C901` suppressions in `src/` (verify with `grep -rn "noqa: C901" src/` before assuming otherwise) — the check has stayed satisfied by refactoring rather than by suppression, and any new suppression should be treated as the exception, not the norm.
 - **GitHub scripts**: Python files under `.github/scripts/` must have unit tests in `tests/` where feasible. Prefer testing pure functions directly without network calls by passing a stub or fake for any `_api`-style dependency.
 - **Branch coverage and the coverage-diff gate**: `pytest`/`just test` stay plain and fast — coverage is not collected on every run. `[tool.coverage.run]` in `pyproject.toml` enables branch coverage (`branch = true`, `source = ["src/okf_core"]`) for the explicit coverage runs below, which measure whether both arms of a conditional were exercised, not just that the line was reached — line coverage alone can hide an untested `except`/`else` branch. A dedicated `coverage-diff` GitHub Actions job (`.github/workflows/test.yml`, PRs only, single run on Python 3.11) runs `pytest --cov=okf_core --cov-branch --cov-report=xml` followed by `diff-cover coverage.xml --compare-branch=origin/<base-ref> --fail-under=90`. `diff-cover` scopes its check to lines the PR actually added or changed (new/changed lines in the diff against the PR's base branch), not the whole-codebase aggregate, so an old, already-uncovered file doesn't block an unrelated PR — but new code must be covered. The 90% floor is a starting point, not a fixed target; revisit it if it proves too strict or too lax in practice. Reproduce it locally with:
@@ -311,8 +311,8 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
 - **Before pushing**, always run `just ci` — it is the definitive local equivalent of the full CI pipeline:
   ```sh
   just ci
-  # or without just:
-  black --check src tests && python -m ruff check src tests .github/scripts/ && python -m mypy src tests .github/scripts/ --ignore-missing-imports && .venv/bin/actionlint .github/workflows/*.yml && pytest
+  # or without just (activate .venv first):
+  black --check src tests && python -m ruff check src tests .github/scripts/ && python -m mypy src tests .github/scripts/ --ignore-missing-imports && actionlint && pytest
   ```
 - Use `just test-matrix` to run the full pytest suite locally across all Python versions configured in the GHA workflow matrix (e.g. 3.10, 3.11, 3.12, 3.13) via Docker:
   ```sh

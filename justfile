@@ -1,6 +1,8 @@
 python := if os() == "windows" { ".venv\\Scripts\\python.exe" } else { ".venv/bin/python" }
 _venv_actionlint := if os() == "windows" { ".venv\\Scripts\\actionlint.exe" } else { ".venv/bin/actionlint" }
 actionlint := if path_exists(_venv_actionlint) == "true" { _venv_actionlint } else { "actionlint" }
+_venv_shellcheck := if os() == "windows" { ".venv\\Scripts\\shellcheck.exe" } else { ".venv/bin/shellcheck" }
+shellcheck := if path_exists(_venv_shellcheck) == "true" { _venv_shellcheck } else { "shellcheck" }
 diff_cover := if os() == "windows" { ".venv\\Scripts\\diff-cover.exe" } else { ".venv/bin/diff-cover" }
 
 set windows-shell := ["cmd.exe", "/c"]
@@ -24,7 +26,7 @@ _install-macos: _install-posix
 _install-posix:
     @python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" || (echo "error: Python 3.11+ required" >&2 && exit 1)
     python3 -m venv .venv
-    @if command -v actionlint > /dev/null 2>&1 || [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then \
+    @if command -v actionlint > /dev/null 2>&1; then \
         {{python}} -m pip install -e ".[test,dev]"; \
     else \
         {{python}} -m pip install -e ".[test,dev,actionlint]"; \
@@ -67,26 +69,10 @@ lint: _require-venv
 check-readme-exports: _require-venv
     {{python}} .github/scripts/check_readme_exports.py
 
-# Lint GitHub Actions workflows with actionlint (skipped in Claude cloud instances)
-lint-actions: _require-venv
-    @just --justfile {{justfile()}} _lint-actions-{{os()}}
-
-[private]
-_lint-actions-linux: _lint-actions-posix
-[private]
-_lint-actions-macos: _lint-actions-posix
-
-[private]
-_lint-actions-posix:
-    @if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && ! command -v {{actionlint}} > /dev/null 2>&1; then \
-        echo "actionlint not available in cloud instance; skipping workflow lint"; \
-    else \
-        {{actionlint}} .github/workflows/publish.yml .github/workflows/test.yml; \
-    fi
-
-[private]
-_lint-actions-windows:
-    @if "%CLAUDE_CODE_REMOTE%" == "true" (where actionlint >nul 2>&1 || (echo actionlint not available in cloud instance; skipping workflow lint && exit /b 0)) else ({{actionlint}} .github/workflows/publish.yml .github/workflows/test.yml)
+# Let actionlint discover all .yml and .yaml workflows in the repository.
+lint-actions:
+    {{shellcheck}} --version
+    {{actionlint}} -shellcheck {{shellcheck}}
 
 # Run pytest with branch coverage and gate PR-changed/new lines against origin/main
 # (skipped when there's no comparable base to diff against, e.g. running locally on main itself)
