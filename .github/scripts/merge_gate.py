@@ -294,8 +294,8 @@ def pages(path: str, key: str | None = None) -> list[dict[str, Any]]:
         page += 1
 
 
-def judge(repo: str, number: int) -> tuple[dict[str, Any], list[str], list[str]]:
-    """Return the pull request, everything holding it, and what else to show."""
+def judge(repo: str, number: int) -> tuple[str, list[str], list[str]]:
+    """Return the commit judged, everything holding it, and what else to show."""
     path = f"repos/{repo}/pulls/{number}"
     pull = api(path)
     if pull["mergeable_state"] == "unknown":  # GitHub computes it on first read
@@ -304,13 +304,15 @@ def judge(repo: str, number: int) -> tuple[dict[str, Any], list[str], list[str]]
     head = pull["head"]["sha"]
     checks = pages(f"repos/{repo}/commits/{head}/check-runs", "check_runs")
     commits = pages(f"{path}/commits")
+    files = pages(f"{path}/files")
     reviews = pages(f"{path}/reviews")
     threads = pages(f"{path}/comments")
     said = reviews + pages(f"repos/{repo}/issues/{number}/comments")
+    pull = api(path)  # again, so a late label or description edit counts
     wrote = writers(pull["head"]["ref"], commits)
     unanswered, rulings = finding_holds(threads, commits)
     holds = (
-        content_holds(pull, pages(f"{path}/files"))
+        content_holds(pull, files)
         + door_holds(pull["body_text"] or "")
         + (["a person commented on it"] if any(map(from_person, said)) else [])
         + unanswered
@@ -318,7 +320,7 @@ def judge(repo: str, number: int) -> tuple[dict[str, Any], list[str], list[str]]
         + review_holds(wrote, head, reviews, checks, datetime.now(timezone.utc))
         + merge_state_holds(pull["mergeable_state"])
     )
-    return pull, holds, rulings + crashed_reviewers(checks)
+    return head, holds, rulings + crashed_reviewers(checks)
 
 
 def record(repo: str, head: str, title: str, detail: str) -> None:
@@ -343,27 +345,18 @@ def record(repo: str, head: str, title: str, detail: str) -> None:
     )
 
 
-def switched_off(repo: str) -> bool:
-    """Whether an open issue turns merging off."""
-    return bool(pages(f"repos/{repo}/issues?state=open&labels={OFF_LABEL}"))
-
-
 def decide(repo: str, number: int, apply: bool) -> tuple[str, str, str]:
     """Merge one pull request if nothing holds it; return its commit and verdict."""
-    pull, holds, notes = judge(repo, number)
-    head = pull["head"]["sha"]
+    head, holds, notes = judge(repo, number)
     detail = "\n".join(f"- {line}" for line in holds + notes)
     if holds:
         return head, f"Held for a person: {holds[0]}", detail
-    if not apply:
+    if not apply or pages(f"repos/{repo}/issues?state=open&labels={OFF_LABEL}"):
         return head, "Would merge: automatic merging is off", detail
-    path = f"repos/{repo}/pulls/{number}"
-    # Judging takes seconds, and GitHub's merge call checks only the commit. So look
-    # again last thing: a comment, label or edit since then changes updated_at.
-    if switched_off(repo) or api(path)["updated_at"] != pull["updated_at"]:
-        return head, "Held until the next run: it changed while being judged", detail
+    # GitHub refuses if the head has moved since it was judged. It checks no label,
+    # comment or description, so one that lands in the last second is missed.
     api(
-        f"{path}/merge",
+        f"repos/{repo}/pulls/{number}/merge",
         "PUT",
         {"sha": head, "merge_method": "merge"},
     )
@@ -373,9 +366,6 @@ def decide(repo: str, number: int, apply: bool) -> tuple[str, str, str]:
 def judge_all(repo: str, apply: bool) -> int:
     """Judge every open pull request into main; return 1 if any call failed."""
     failed = 0
-    if apply and switched_off(repo):
-        print(f"An open {OFF_LABEL} issue turns merging off")
-        apply = False
     for item in pages(f"repos/{repo}/pulls?state=open&base=main"):
         number, head = item["number"], item["head"]["sha"]
         # One pull request the gate can't read must not stop the others.

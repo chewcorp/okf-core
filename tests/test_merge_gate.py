@@ -67,7 +67,6 @@ def pull(**extra: Any) -> dict[str, Any]:
         "deletions": 5,
         "changed_files": 1,
         "body_text": BODY,
-        "updated_at": "2026-12-22T11:00:00Z",
         "mergeable_state": "clean",
         **extra,
     }
@@ -390,10 +389,10 @@ def test_judge_all_carries_on_after_one_it_cannot_judge(
 ) -> None:
     shown: list[tuple[str, str]] = []
 
-    def judge(_repo: str, number: int) -> tuple[dict[str, Any], list[str], list[str]]:
+    def judge(_repo: str, number: int) -> tuple[str, list[str], list[str]]:
         if number == 1:
             raise TypeError("'>' not supported")
-        return pull(), ["draft"], []
+        return HEAD, ["draft"], []
 
     monkeypatch.setattr(gate, "judge", judge)
     monkeypatch.setattr(
@@ -411,18 +410,8 @@ def test_judge_all_carries_on_after_one_it_cannot_judge(
     ]
 
 
-@pytest.mark.parametrize("late", ["updated_at", "off switch"])
-def test_a_stop_that_arrives_while_judging_is_honoured(
-    monkeypatch: pytest.MonkeyPatch, late: str
-) -> None:
-    calls: list[str] = []
-
-    def api(path: str, *_: Any) -> dict[str, Any]:
-        calls.append(path)
-        return pull(updated_at="later") if late == "updated_at" else pull()
-
-    monkeypatch.setattr(gate, "judge", lambda *_: (pull(), [], []))
-    monkeypatch.setattr(gate, "api", api)
-    monkeypatch.setattr(gate, "switched_off", lambda _repo: late == "off switch")
-    assert gate.decide("o/r", 7, apply=True)[1].startswith("Held until the next run")
-    assert not any(path.endswith("/merge") for path in calls)
+def test_a_door_edited_while_judging_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = iter([pull(), pull(body_text="Door: red")])
+    monkeypatch.setattr(gate, "api", lambda _path: next(reads))
+    monkeypatch.setattr(gate, "pages", lambda *_: [])
+    assert "door is red" in gate.judge("o/r", 7)[1]
