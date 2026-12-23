@@ -198,21 +198,36 @@ The project uses `CHANGELOG.md` at the repo root following the [Keep a Changelog
   followed by instructions for when X is unavailable).
 - Updates to `main` must happen through pull requests only.
 - Do not close story issues until the implementation PR has merged.
-- Every pull request description needs a `## Proof` section. The
-  [template](.github/pull_request_template.md) lists its fields, and the
-  required `proof` check fails without them. Name the check before you write the
-  change, show it failing first, then passing. Then run whatever `main` will run
-  after merging, or write `not yet run:` and the step. minime-coder's
-  [`prove` skill](https://github.com/chewcorp/minime-coder/blob/main/skills/prove/SKILL.md)
-  is the full method.
+- **Proof.** Before you write the change, say what result would show it works.
+  In the pull request, copy the card's `Door` line, then show:
+
+  1. **It ran for real.** Run the changed thing the way its user or `main` will,
+     on the commit you want merged, and show what it did. For a fix, show the
+     fault first. A run against a stand-in for a real service doesn't count.
+  2. **Its rules hold,** if it changes merging, retries, routing, permissions,
+     deletion or the order of steps. State each rule in one sentence and check
+     it formally: with a model checker such as TLA+, naming the code each step
+     stands for, or over every reachable case of the real code, listing what you
+     left out. Remove what protects each rule and show the check fail. Repeat
+     any break it finds on the real code.
+  3. **What isn't shown, and why.** If the real run can only happen after
+     merging, do the closest safe run first, leave the merge to a person, and
+     keep the card open until the real output is on the pull request.
+
+  Give the command and commit, or GitHub's own run, so someone else can repeat
+  it. Before it merges, an agent that didn't write it repeats parts 1 and 2, or
+  opens GitHub's run, and says what it saw. If nothing runs, as with most
+  documents, say so.
+- The merge gate reads only the door. Keep `Door: green` alone on its line: the
+  gate holds a pull request when anything follows it, such as a reason.
 - Do not try to align pull request numbers with issue numbers. GitHub assigns
   them from one shared sequence, and issues and PRs do not have a stable
   one-to-one relationship. Link work explicitly with `Closes #N`, `Refs #N`, or
   `Part of #N` in PR bodies instead.
 - The `merge-gate` check judges every open pull request and either merges it or
   names what holds it for a person. It merges only a green-door change of at
-  most 500 lines whose proof is complete, whose checks pass, and which a
-  platform that didn't write it has reviewed on its last commit. Workflows,
+  most 500 lines whose checks pass and which a platform that didn't write it has
+  reviewed on its last commit. Workflows,
   agent instructions, decision records, `pyproject.toml`, credentials and
   permissions always wait for a person. The rules are in
   `.github/scripts/merge_gate.py`. The `hold` label, or any

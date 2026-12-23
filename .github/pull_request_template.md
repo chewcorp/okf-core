@@ -1,11 +1,9 @@
 <!-- What changed and why, with the card or issue it closes. -->
 
-## Proof
+Door: <!-- green, amber or red, copied from the card, with nothing after it -->
 
-<!-- Required. Name the check before you write the change. Paste real commands and output. -->
-
-- Door: <!-- green, amber or red, copied from the card -->
-- Check: <!-- the command that shows the change works -->
-- Before: <!-- that check failing without the change, or "no behaviour change: why" -->
-- After: <!-- the same check passing -->
-- Runs after merge: <!-- what main runs next, and its result here; or "not yet run: the step" -->
+<!-- Proof, as AGENTS.md says:
+1. It ran for real: the command, the commit and what it did. For a fix, the fault first.
+2. Its rules hold, if it changes merging, retries, routing, permissions, deletion or the order of steps: each rule, and how you checked it formally.
+3. What isn't shown, and why.
+If nothing runs, say so. An agent that didn't write the change repeats 1 and 2 before it merges. -->
