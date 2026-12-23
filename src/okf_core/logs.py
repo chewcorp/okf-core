@@ -9,9 +9,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from okf_core.config import BundleConfig
 from okf_core.documents import ValidationFinding
+from okf_core.hooks import hookimpl
 from okf_core.markdown_engine import MARKDOWN as _MARKDOWN
 from okf_core.markdown_engine import link_children as _link_children
 from okf_core.markdown_engine import parse_inline_children as _parse_inline_children
@@ -25,7 +27,7 @@ from okf_core.patching import (
     apply_document_change,
     plan_document_change_from_reader,
 )
-from okf_core.paths import concept_id_to_path, path_to_concept_id
+from okf_core.paths import ConceptPathError, concept_id_to_path, path_to_concept_id
 
 _DATE_FORM = re.compile(r"\d{4}-\d{2}-\d{2}")
 _MALFORMED_DATE_HEADING_PREFIX = "skipped malformed date heading"
@@ -1014,9 +1016,7 @@ def _render_log_entry(entry: LogEntry) -> str:
 # --- Concept move logging (#136) -------------------------------------------
 #
 # The functions below define the log.md move-entry convention: this is the
-# one code path that writes it, so a future reader (e.g. #130's log.md
-# fallback resolver) only needs to recognize what this module actually
-# produces, not match a free-standing spec that could drift from it.
+# single source for both the writer and the graph repair fallback.
 
 _MOVE_ENTRY_LABEL = "Moved"
 _MOVE_ENTRY_TITLE = "moved to"
@@ -1031,7 +1031,7 @@ def _build_move_entry(old_concept_id: str, new_relative_path: str) -> LogEntry:
     concept's new bundle-root-relative ``.md`` path (what a fallback
     resolver needs to actually find the file on disk) -- capturing both the
     old and the new location, per this issue's own "or both" checklist
-    option. The literal ``"moved to"`` link title lets a future reader
+    option. The literal ``"moved to"`` link title lets the resolver
     distinguish this convention from any other titled link that might appear
     in log.md prose. The href is run through markdown-it's own link
     normalization so a freshly built entry's text is already in the same
@@ -1060,6 +1060,65 @@ def _build_move_entry(old_concept_id: str, new_relative_path: str) -> LogEntry:
         _link_children(href, old_concept_id, title=_MOVE_ENTRY_TITLE)
     )
     return LogEntry(text=text, label=_MOVE_ENTRY_LABEL)
+
+
+def _logged_move(entry: LogEntry) -> tuple[str, Path] | None:
+    """Recognize the writer's single titled link, never links in prose."""
+    if entry.label != _MOVE_ENTRY_LABEL:
+        return None
+    tokens = _parse_inline_children(entry.text)
+    if [token.type for token in tokens] != ["link_open", "text", "link_close"]:
+        return None
+    link, anchor, _ = tokens
+    href = link.attrGet("href")
+    if link.attrGet("title") != _MOVE_ENTRY_TITLE or not isinstance(href, str):
+        return None
+    parts = [unquote(part) for part in href.split("/")]
+    if any(part in ("", ".", "..") or "/" in part for part in parts):
+        return None
+    return anchor.content, Path(*parts)
+
+
+def _load_moves(path: Path) -> dict[str, Path]:
+    try:
+        parsed = load_log(path)
+    except (OSError, UnicodeError) as exc:
+        raise DocumentChangePlanningError(path, f"Cannot read move log: {exc}") from exc
+    moves: dict[str, Path] = {}
+    for section in parsed.sections:
+        for entry in section.entries:
+            if move := _logged_move(entry):
+                # The writer prepends both sections and same-day entries.
+                moves.setdefault(*move)
+    return moves
+
+
+class LogMoveResolver:
+    """Index move records lazily, once per bundle hook manager."""
+
+    def __init__(self) -> None:
+        self._moves: dict[str, Path] | None = None
+
+    @hookimpl(trylast=True)
+    def okf_fetch_moved_concept_path(
+        self, dead_concept_id: str, bundle: BundleConfig
+    ) -> Path | None:
+        """Follow logged moves through missing intermediates to a live file."""
+        if self._moves is None:
+            self._moves = _load_moves(bundle.bundle_root / "log.md")
+        seen: set[str] = set()
+        target: Path | None = None
+        current = dead_concept_id
+        while current in self._moves:
+            if current in seen:
+                return None
+            seen.add(current)
+            target = bundle.bundle_root / self._moves[current]
+            try:
+                current = path_to_concept_id(target, bundle)
+            except (ConceptPathError, ValueError):
+                return None
+        return target.resolve() if target is not None and target.is_file() else None
 
 
 def _move_already_logged(
