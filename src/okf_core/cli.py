@@ -2015,7 +2015,7 @@ def migrate_db_cmd(
     stamps PRAGMA user_version; a missing or empty file is created at the
     current version, and a file already at the current version is left
     untouched. Schema version 3 adds path history for bundles that set
-    stable_id_field. The next scan starts recording paths.
+    stable_id_field and keeps unique IDs and paths still in the cache.
     The next graph build refreshes links cached before Markdown
     link titles were stored. Exit 0 in every one of those cases, 2 when the
     bundle has no okf_cache_dir, and 1 when the migration fails or the file

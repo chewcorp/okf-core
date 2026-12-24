@@ -510,7 +510,7 @@ Brings a bundle's SQLite cache database (`<okf_cache_dir>/okf-cache.db`) to the 
 okf migrate-db [--config PATH] [--bundle NAME] [--dry-run]
 ```
 
-SQLite's `PRAGMA user_version` records the cache schema version. Version 3 adds an empty table for stable ID paths. Run `okf scan` after migration to start recording paths before moving files. Upgrades from before version 2 also mark cached links for refresh on the next graph build so they include Markdown link titles.
+SQLite's `PRAGMA user_version` records the cache schema version. Version 3 adds a table for stable ID paths. When the bundle sets `stable_id_field`, migration preserves unambiguous ID and path pairs still in the cache. It cannot recover paths already pruned. Upgrades from before version 2 also mark cached links for refresh on the next graph build so they include Markdown link titles.
 
 Ordinary commands never change the schema of an existing cache file. When the file was written by an older `okf-core` -- every release from 0.4.0 through 0.5.1 wrote the cache without a version stamp -- `scan`, `list-concepts`, `graph`, and `context` run without the cache and report it under `cache_problems`, while `search` and `unlinked-mentions` exit `2` with a message such as `cache schema version 2 requires migration to 3; run okf migrate-db`. A cache file that does not exist yet (or exists but holds none of the cache's tables) is created at the current version by whichever command first needs it, so `migrate-db` is only needed after upgrading `okf-core` across a schema change.
 

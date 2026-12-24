@@ -256,7 +256,12 @@ def _scan_concept_path(
                 message=f"Missing required stable ID field '{bundle.stable_id_field}'",
             )
         else:
-            stable_id = str(val).strip()
+            # Cache hits read timestamps from the frozen ISO representation.
+            stable_id = (
+                val.isoformat()
+                if isinstance(val, datetime.datetime)
+                else str(val).strip()
+            )
 
     entry = ConceptManifestEntry(
         concept_id=concept_id,

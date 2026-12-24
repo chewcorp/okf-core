@@ -14,9 +14,11 @@ is UNINITIALIZED and is created at the current version like a missing file.
 from __future__ import annotations
 
 import contextlib
+import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from time import monotonic, sleep
@@ -317,16 +319,22 @@ def migrate_cache(bundle: BundleConfig) -> CacheMigrationResult:
     current version; an OUTDATED file has each version step applied and
     stamped inside one ``BEGIN IMMEDIATE`` that re-classifies the file first,
     so a concurrent migrator that loses the race applies nothing. Never runs a
-    bundle scan or any hook. Raises :class:`CacheMigrationError` for a newer
-    file, a filesystem error creating the cache directory, or any SQLite
-    failure, and ``ValueError`` without ``okf_cache_dir``.
+    bundle scan or any hook. When upgrading to version 3 with stable_id_field
+    set, preserves unambiguous paths for that field still in concepts.
+    Raises :class:`CacheMigrationError` for a newer file, a filesystem error
+    creating the cache directory, or any SQLite failure, and ``ValueError``
+    without ``okf_cache_dir``.
     """
     plan = plan_cache_migration(bundle)
     if not plan.would_change:
         return CacheMigrationResult(plan.status)
     try:
         plan.status.db_path.parent.mkdir(parents=True, exist_ok=True)
-        applied = _upgrade_locked(plan.status.db_path, migrate_outdated=True)
+        applied = _upgrade_locked(
+            plan.status.db_path,
+            migrate_outdated=True,
+            stable_id_field=bundle.stable_id_field,
+        )
     except (sqlite3.Error, CacheSchemaError, OSError) as exc:
         raise CacheMigrationError(f"cache migration failed: {exc}") from exc
     return CacheMigrationResult(plan.status, applied)
@@ -443,7 +451,47 @@ def _classify(conn: sqlite3.Connection) -> tuple[CacheSchemaState, int]:
     return CacheSchemaState.UNINITIALIZED, 0
 
 
-def _upgrade_locked(db_path: Path, *, migrate_outdated: bool) -> tuple[int, ...]:
+def _prior_stable_id(stored: str, frontmatter: str, field: str) -> str | None:
+    """Only carry forward IDs that match the currently configured field."""
+    try:
+        cached = json.loads(frontmatter)
+    except json.JSONDecodeError:
+        return None  # Unreadable cached frontmatter is a cache miss.
+    if not isinstance(cached, dict) or cached.get(field) is None:
+        return None
+    current = str(cached[field]).strip()
+    if current == stored:
+        return current
+    # A cold v2 scan used str(datetime) but froze the timestamp as ISO text.
+    try:
+        timestamp = datetime.fromisoformat(stored)
+    except ValueError:
+        return None
+    return (
+        current
+        if str(timestamp) == stored and timestamp.isoformat() == current
+        else None
+    )
+
+
+def _seed_stable_paths(conn: sqlite3.Connection, field: str) -> None:
+    """Save unambiguous observations before the first scan can prune them."""
+    paths: dict[str, str | None] = {}
+    for stored, path, frontmatter in conn.execute(
+        "SELECT stable_id, path, frontmatter FROM concepts WHERE stable_id IS NOT NULL"
+    ):
+        stable_id = _prior_stable_id(stored, frontmatter, field)
+        if stable_id is not None:
+            paths[stable_id] = None if stable_id in paths else path
+    conn.executemany(
+        "INSERT INTO stable_id_paths (stable_id, path, is_last_known) VALUES (?, ?, 1)",
+        ((uid, path) for uid, path in paths.items() if path is not None),
+    )
+
+
+def _upgrade_locked(
+    db_path: Path, *, migrate_outdated: bool, stable_id_field: str | None = None
+) -> tuple[int, ...]:
     conn = _connect_configured(db_path)
     try:
         with _write_transaction(conn):
@@ -453,7 +501,10 @@ def _upgrade_locked(db_path: Path, *, migrate_outdated: bool) -> tuple[int, ...]
             if state is CacheSchemaState.UNINITIALIZED or (
                 state is CacheSchemaState.OUTDATED and migrate_outdated
             ):
-                return _apply_migrations(conn, found)
+                applied = _apply_migrations(conn, found)
+                if stable_id_field is not None and 3 in applied:
+                    _seed_stable_paths(conn, stable_id_field)
+                return applied
             raise CacheSchemaError(_refusal(db_path, state, found))
     finally:
         conn.close()

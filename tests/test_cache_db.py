@@ -1067,9 +1067,7 @@ def test_missing_and_conflicting_ids_do_not_replace_known_paths(
     assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
 
 
-def test_v2_migration_records_paths_on_first_warm_scan(
-    stable_bundle: BundleConfig,
-) -> None:
+def _as_v2(stable_bundle: BundleConfig) -> Path:
     scan_bundle(stable_bundle)
     path = cache_db_path(stable_bundle)
     with sqlite3.connect(path) as conn:
@@ -1077,6 +1075,13 @@ def test_v2_migration_records_paths_on_first_warm_scan(
         conn.execute("PRAGMA user_version = 2")
         conn.execute("UPDATE concepts SET pagerank = 0.5")
 
+    return path
+
+
+def test_v2_migration_keeps_paths_before_first_prune(
+    stable_bundle: BundleConfig,
+) -> None:
+    path = _as_v2(stable_bundle)
     (problem,) = scan_bundle(stable_bundle).cache_problems
     assert (
         problem.message
@@ -1085,11 +1090,75 @@ def test_v2_migration_records_paths_on_first_warm_scan(
     assert _user_version(path) == 2
     assert "stable_id_paths" not in _tables(path)
     assert migrate_cache(stable_bundle).applied_versions == (3,)
-    assert _stable_paths(stable_bundle) == []
+    (stable_bundle.bundle_root / "a.md").unlink()
     scan_bundle(stable_bundle)
     assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
     with sqlite3.connect(path) as conn:
-        assert conn.execute("SELECT pagerank FROM concepts").fetchall() == [
-            (0.5,),
-            (0.5,),
+        assert conn.execute("SELECT path, pagerank FROM concepts").fetchall() == [
+            ("b.md", 0.5)
         ]
+
+
+def test_v2_migration_requires_opt_in(stable_bundle: BundleConfig) -> None:
+    _as_v2(stable_bundle)
+    plain = stable_bundle.model_copy(update={"stable_id_field": None})
+    migrate_cache(plain)
+    assert _stable_paths(plain) == []
+    scan_bundle(stable_bundle)
+    assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
+
+
+def test_v2_migration_skips_conflicting_ids(stable_bundle: BundleConfig) -> None:
+    _write_concept(stable_bundle.bundle_root / "other.md", "Other", uid="x")
+    _as_v2(stable_bundle)
+    migrate_cache(stable_bundle)
+    assert _stable_paths(stable_bundle) == [("y", "b.md", 1)]
+
+
+def test_timestamp_id_survives_warm_scan_and_move(stable_bundle: BundleConfig) -> None:
+    root = stable_bundle.bundle_root
+    _write_concept(root / "a.md", "Alpha", uid="2026-12-24T16:17:19Z")
+    path = _as_v2(stable_bundle)
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "UPDATE concepts SET stable_id = '2026-12-24 16:17:19+00:00' WHERE concept_id = 'a'"
+        )
+    migrate_cache(stable_bundle)
+    scan_bundle(stable_bundle)
+    (root / "a.md").rename(root / "c.md")
+    scan_bundle(stable_bundle)
+    uid = "2026-12-24T16:17:19+00:00"
+    assert _stable_paths(stable_bundle) == [
+        (uid, "a.md", 0),
+        (uid, "c.md", 1),
+        ("y", "b.md", 1),
+    ]
+    changed = stable_bundle.model_copy(update={"stable_id_field": "title"})
+    assert {e.stable_id for e in scan_bundle(changed).concepts} == {"Alpha", "Beta"}
+
+
+@pytest.mark.parametrize("field", ["title", "absent"])
+def test_v2_migration_does_not_import_a_different_field(
+    stable_bundle: BundleConfig, field: str
+) -> None:
+    _as_v2(stable_bundle)
+    changed = stable_bundle.model_copy(update={"stable_id_field": field})
+    migrate_cache(changed)
+    assert _stable_paths(changed) == []
+    scan_bundle(changed)
+    if field == "title":
+        assert _stable_paths(changed) == [("Alpha", "a.md", 1), ("Beta", "b.md", 1)]
+    else:
+        assert _stable_paths(changed) == []
+
+
+def test_v2_migration_skips_unreadable_cached_frontmatter(
+    stable_bundle: BundleConfig,
+) -> None:
+    path = _as_v2(stable_bundle)
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE concepts SET frontmatter = '{' WHERE concept_id = 'a'")
+    migrate_cache(stable_bundle)
+    assert _stable_paths(stable_bundle) == [("y", "b.md", 1)]
+    scan_bundle(stable_bundle)
+    assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
