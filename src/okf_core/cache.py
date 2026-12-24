@@ -23,6 +23,39 @@ from okf_core.manifest import (
 from okf_core.paths import ConceptPathError, path_to_concept_id, resolve_okf_path
 
 
+class StableIdMoveResolver:
+    """Resolve former paths against the cache refreshed by graph repair's scan."""
+
+    def __init__(self, db: CacheDatabase) -> None:
+        self.db = db
+
+    @hookimpl(tryfirst=True)
+    def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
+        """Return the new bundle-relative path for an unambiguous, live ID."""
+        # History stores the bundle-relative Markdown path, including its
+        # extension. Count all old owners, even if some no longer exist.
+        with contextlib.closing(self.db.connect()) as conn:
+            row = conn.execute(
+                """
+                WITH former_owner AS (
+                    SELECT MIN(stable_id) AS stable_id
+                    FROM stable_id_paths
+                    WHERE path = :old_path
+                    HAVING COUNT(*) = 1
+                )
+                SELECT latest.path
+                FROM former_owner
+                JOIN stable_id_paths AS latest USING (stable_id)
+                JOIN concepts AS live USING (stable_id)
+                WHERE latest.is_last_known = 1 AND latest.path != :old_path
+                GROUP BY latest.path
+                HAVING COUNT(*) = 1 AND MIN(live.path) = latest.path
+                """,
+                {"old_path": f"{dead_concept_id}.md"},
+            ).fetchone()
+        return Path(row[0]) if row is not None else None
+
+
 class SqliteCachePlugin:
     """SQLite caching plugin for OKF operations.
 

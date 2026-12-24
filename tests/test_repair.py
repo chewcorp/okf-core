@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from okf_core import (
     BundleConfig,
@@ -11,7 +12,9 @@ from okf_core import (
     log_concept_move,
     plan_graph_repair,
     repair_graph,
+    scan_bundle,
 )
+from okf_core.cli import cli
 from okf_core.hooks import get_hook_manager, hookimpl
 
 
@@ -438,6 +441,121 @@ class _ConfiguredResolver:
     @hookimpl
     def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
         return Path("preferred.md") if dead_concept_id == "hit" else None
+
+
+@pytest.fixture
+def cached_move(tmp_path: Path) -> BundleConfig:
+    root = tmp_path / "docs"
+    bundle = _bundle(root).model_copy(
+        update={"stable_id_field": "id", "okf_cache_dir": root / "cache"}
+    )
+    _write(root / "hit.md", "---\ntype: Note\nid: original\n---\n# Target\n")
+    _write(
+        root / "source.md",
+        "---\ntype: Note\nid: source\n---\nSee [target](hit.md#target).\n",
+    )
+    assert not scan_bundle(bundle).problems
+    (root / "archive").mkdir()
+    (root / "hit.md").rename(root / "archive/target.md")
+    return bundle
+
+
+def test_graph_repair_cli_uses_stable_id_history(cached_move: BundleConfig) -> None:
+    config_path = cached_move.bundle_root.parent / "okf-core.toml"
+    _write(
+        config_path,
+        '[bundles.default]\nbundle_root = "docs"\nokf_cache_dir = "cache"\n'
+        'stable_id_field = "id"\n',
+    )
+    result = CliRunner().invoke(cli, ["graph-repair", "--config", str(config_path)])
+
+    assert result.exit_code == 0, result.output
+    assert "Resolved 1 link(s), 0 unresolved" in result.output
+    assert "[target](archive/target.md#target)" in (
+        cached_move.bundle_root / "source.md"
+    ).read_text(encoding="utf-8")
+
+
+class _FirstConfiguredResolver(_ConfiguredResolver):
+    @hookimpl(tryfirst=True)
+    def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
+        return super().okf_fetch_moved_concept_path(dead_concept_id)
+
+
+@pytest.mark.parametrize("opted_in", [True, False])
+def test_stable_move_resolver_precedence(
+    cached_move: BundleConfig, opted_in: bool
+) -> None:
+    bundle = cached_move.model_copy(
+        update={"plugins": (f"{__name__}:_FirstConfiguredResolver",)}
+    )
+    root = bundle.bundle_root
+    _write(root / "fallback.md", "---\ntype: Note\nid: fallback\n---\n")
+    log_concept_move(bundle, "hit", "fallback.md", today=date(2026, 1, 1))
+    scan_bundle(bundle)
+    if not opted_in:
+        bundle = bundle.model_copy(update={"stable_id_field": None})
+
+    expected = Path("archive/target.md" if opted_in else "preferred.md")
+    assert _resolve_move(bundle, "hit") == expected
+
+
+def test_stable_move_resolver_is_absent_without_opt_in(
+    cached_move: BundleConfig,
+) -> None:
+    scan_bundle(cached_move)
+    bundle = cached_move.model_copy(update={"stable_id_field": None})
+    assert _resolve_move(bundle, "hit") is None
+    assert (
+        plan_graph_repair(bundle).unresolved_links[0].reason == "no-plugin-registered"
+    )
+
+
+@pytest.mark.parametrize(
+    ("history", "expected"),
+    [
+        ("unknown", None),
+        ("unmoved", None),
+        ("unique", Path("archive/target.md")),
+        ("reused", None),
+        ("duplicate", None),
+        ("deleted", None),
+    ],
+)
+def test_stable_move_history_lookup(
+    cached_move: BundleConfig, history: str, expected: Path | None
+) -> None:
+    root = cached_move.bundle_root
+    old_id = "hit"
+    scan_bundle(cached_move)
+    if history == "unknown":
+        old_id = "never-scanned"
+    elif history == "unmoved":
+        old_id = "archive/target"
+    elif history == "reused":
+        _write(root / "hit.md", "---\ntype: Note\nid: second-owner\n---\n")
+        scan_bundle(cached_move)
+        (root / "hit.md").unlink()
+    elif history == "duplicate":
+        _write(root / "copy.md", "---\ntype: Note\nid: original\n---\n")
+    elif history == "deleted":
+        # Reusing the last known destination must not link to a different ID.
+        _write(root / "archive/target.md", "---\ntype: Note\nid: different\n---\n")
+    scan_bundle(cached_move)
+
+    assert _resolve_move(cached_move, old_id) == expected
+
+
+def test_stable_move_lookup_miss_defers_to_project_plugin(
+    cached_move: BundleConfig,
+) -> None:
+    bundle = cached_move.model_copy(
+        update={"plugins": (f"{__name__}:_ConfiguredResolver",)}
+    )
+    (bundle.bundle_root / "archive/target.md").unlink()
+    scan_bundle(bundle)
+
+    assert _resolve_move(bundle, "hit") == Path("preferred.md")
 
 
 @pytest.mark.parametrize("old", ["hit", "miss"])

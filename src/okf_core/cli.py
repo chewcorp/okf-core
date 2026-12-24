@@ -1934,9 +1934,9 @@ def graph_repair_cmd(
 ) -> None:
     """Repair broken concept links whose target moved, via registered hooks.
 
-    Every broken link in the bundle is checked against any plugin
-    implementing the okf_fetch_moved_concept_path hook. As a last resort,
-    follow moves recorded by log_concept_move in the bundle's root log.md.
+    With stable_id_field and a usable cache, check cached path history first.
+    If history can't resolve the link, ask configured plugins via
+    okf_fetch_moved_concept_path, then check the bundle's root log.md.
     Unresolved links are reported and do not affect the exit code.
     """
     _, bundle = _load(config_path, bundle_name)

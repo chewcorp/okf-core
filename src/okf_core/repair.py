@@ -92,8 +92,9 @@ def plan_graph_repair(bundle: BundleConfig) -> RepairPreparation:
 
     Builds the bundle graph and, for every broken link, asks the
     ``okf_fetch_moved_concept_path`` hook (once per distinct dead concept ID)
-    whether its former target moved. A link is left unresolved -- not an
-    error -- for any of these reasons: it has no concept-id-shaped target
+    whether its former target moved. With a usable cache and a configured
+    stable ID field, cached move history is checked first. Unresolved links
+    are reported for any of these reasons: the link has no concept-id-shaped target
     (``"not-concept-shaped"``); no plugin implements the hook at all
     (``"no-plugin-registered"``); a plugin is registered but returned None
     for this dead concept ID (``"unresolved"``); the plugin's resolved path

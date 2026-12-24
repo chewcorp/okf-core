@@ -192,7 +192,9 @@ class OkfSpec:
     ) -> Path | None:
         """Invoked to ask whether a broken link's former target concept moved.
 
-        If a registered plugin returns a Path, graph repair treats it as the
+        With a usable cache and an explicit bundle stable_id_field, the
+        built-in history resolver runs before configured plugins. If a
+        registered plugin returns a Path, graph repair treats it as the
         concept's new on-disk location and rewrites the broken link's href
         to point there. Returning None (the default when no plugin is
         registered) leaves the link untouched and reported as unresolved.
@@ -221,7 +223,9 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     Load trusted Python modules or zero-argument plugin classes listed in
     ``bundle.plugins``. A failed load or registration raises ``ConfigError``.
 
-    A bundle-root ``log.md`` supplies a last-resort move resolver. Its contents
+    With a usable cache and ``bundle.stable_id_field`` set, register the
+    stable ID history resolver ahead of configured move resolvers. A
+    bundle-root ``log.md`` supplies a last-resort move resolver. Its contents
     are loaded only if earlier resolvers defer.
 
     If ``bundle.okf_cache_dir`` is configured, the cache file is opened through
@@ -249,9 +253,11 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     if bundle.okf_cache_dir is not None:
         db, problems = _open_cache_for_hooks(bundle)
         if db is not None:
-            from okf_core.cache import SqliteCachePlugin
+            from okf_core.cache import SqliteCachePlugin, StableIdMoveResolver
 
             pm.register(SqliteCachePlugin(bundle, db))
+            if bundle.stable_id_field is not None:
+                pm.register(StableIdMoveResolver(db))
         pm.cache_problems = problems
 
     if (bundle.bundle_root / "log.md").is_file():
