@@ -1081,26 +1081,35 @@ def _logged_move(entry: LogEntry) -> tuple[str, Path] | None:
     return anchor.content, Path(*parts)
 
 
-def _load_moves(path: Path) -> dict[str, tuple[int, Path]]:
+def _load_moves(path: Path) -> dict[str, list[tuple[int, Path]]]:
     try:
         parsed = load_log(path)
     except (OSError, UnicodeError) as exc:
         raise DocumentChangePlanningError(path, f"Cannot read move log: {exc}") from exc
-    moves: dict[str, tuple[int, Path]] = {}
-    for section in parsed.sections:
-        for entry in section.entries:
-            if move := _logged_move(entry):
-                # The writer prepends both sections and same-day entries.
-                old, destination = move
-                moves.setdefault(old, (len(moves), destination))
+    moves: dict[str, list[tuple[int, Path]]] = {}
+    # The writer prepends both sections and same-day entries.
+    entries = (entry for section in parsed.sections for entry in section.entries)
+    for position, entry in enumerate(entries):
+        if move := _logged_move(entry):
+            old, destination = move
+            moves.setdefault(old, []).append((position, destination))
     return moves
+
+
+def _departure(
+    records: list[tuple[int, Path]], arrival: int | None
+) -> tuple[int, Path] | None:
+    """Start at the newest move, then take the first departure after arrival."""
+    if arrival is None:
+        return records[0]
+    return next((record for record in reversed(records) if record[0] < arrival), None)
 
 
 class LogMoveResolver:
     """Index move records lazily, once per bundle hook manager."""
 
     def __init__(self) -> None:
-        self._moves: dict[str, tuple[int, Path]] | None = None
+        self._moves: dict[str, list[tuple[int, Path]]] | None = None
 
     @hookimpl(trylast=True)
     def okf_fetch_moved_concept_path(
@@ -1112,15 +1121,14 @@ class LogMoveResolver:
         seen: set[str] = set()
         target: Path | None = None
         current = dead_concept_id
-        previous = len(self._moves)
+        arrival: int | None = None
         while current in self._moves:
             if current in seen:
                 return None
-            position, relative = self._moves[current]
-            # A move out before the arrival belongs to a previous occupant.
-            if position >= previous:
+            departure = _departure(self._moves[current], arrival)
+            if departure is None:
                 break
-            previous = position
+            arrival, relative = departure
             seen.add(current)
             target = bundle.bundle_root / relative
             try:

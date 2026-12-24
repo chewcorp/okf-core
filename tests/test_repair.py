@@ -485,3 +485,19 @@ def test_log_move_excluded_destination(tmp_path: Path) -> None:
     result = repair_graph(bundle)
     assert len(result.unresolved_links) == 1
     assert result.updated_files == ()
+
+
+def test_log_move_reused_intermediate_moves_again(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    source = tmp_path / "source.md"
+    _write(source, "[A](a.md)\n")
+    _write(tmp_path / "a.md", "A")
+    _write(tmp_path / "x.md", "X")
+    moves = [("a", "b"), ("b", "c"), ("x", "b"), ("b", "d")]
+    for day, (old, new) in enumerate(moves, start=1):
+        target = tmp_path / f"{new}.md"
+        (tmp_path / f"{old}.md").rename(target)
+        log_concept_move(bundle, old, target, today=date(2026, 1, day))
+
+    repair_graph(bundle)
+    assert source.read_text() == "[A](c.md)\n"
