@@ -501,3 +501,18 @@ def test_log_move_reused_intermediate_moves_again(tmp_path: Path) -> None:
 
     repair_graph(bundle)
     assert source.read_text() == "[A](c.md)\n"
+
+
+def test_log_move_two_notes_take_the_same_route(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    source = tmp_path / "source.md"
+    _write(source, "[X](x.md)\n")
+    for name in ("a", "x", "y"):
+        _write(tmp_path / f"{name}.md", name.upper())
+    for old, new in ("ab", "bc", "cz", "xb", "bc", "ce", "yb"):
+        target = tmp_path / f"{new}.md"
+        (tmp_path / f"{old}.md").rename(target)
+        log_concept_move(bundle, old, target, today=date(2026, 1, 1))
+
+    repair_graph(bundle)
+    assert source.read_text() == "[X](e.md)\n"

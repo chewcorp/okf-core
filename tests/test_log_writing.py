@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from itertools import combinations_with_replacement, product
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from okf_core.logs import (
     ParsedLog,
     _build_move_entry,
     load_log,
+    log_append,
     log_concept_move,
     parse_log,
     plan_log_concept_move,
@@ -130,6 +132,28 @@ def test_plan_existing_log_without_todays_section_sorts_newest_first(
 # ---------------------------------------------------------------------------
 # Idempotency / dedup
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "actions", list(product((("a", "b"), ("a", "c"), ("b", "c"), None), repeat=3))
+)
+@pytest.mark.parametrize("days", list(combinations_with_replacement((0, 1), 3)))
+def test_only_retry_of_last_move_is_skipped(
+    tmp_path: Path, actions: tuple[tuple[str, str] | None, ...], days: tuple[int, ...]
+) -> None:
+    bundle = _bundle(tmp_path)
+    for name in ("b", "c"):
+        _write(tmp_path / f"{name}.md", name)
+    last_move = None
+    for action, day in zip(actions, days):
+        today = _TODAY + datetime.timedelta(days=day)
+        if action is None:
+            log_append(bundle, "Checked links", kind="Moved", date=today)
+            continue
+        old, new = action
+        result = log_concept_move(bundle, old, f"{new}.md", today=today)
+        assert result.changed == (action != last_move)
+        last_move = action
 
 
 def test_second_identical_move_is_a_noop(tmp_path: Path) -> None:

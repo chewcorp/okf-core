@@ -20,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `log_concept_move` now keeps repeated routes after intervening moves so `okf graph-repair` can follow the right note when paths are reused. (CCP-1450)
+
 - `just ci` now checks every GitHub Actions workflow with actionlint and ShellCheck, including in remote sessions. (CCP-1394)
 
 - Concurrent calls to `open_cache` can initialize a new cache without failing when another opener enables WAL. (CCP-1393)
