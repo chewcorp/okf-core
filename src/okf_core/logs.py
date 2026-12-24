@@ -1146,18 +1146,13 @@ class LogMoveResolver:
 def _move_already_logged(
     parsed: ParsedLog, old_concept_id: str, new_relative_path: str
 ) -> bool:
-    """Return whether an identical move entry is already recorded anywhere.
-
-    Scans every date section, not just today's -- a move logged yesterday is
-    still a duplicate today, and re-inserting it would both misrepresent
-    when the move happened and grow the log unboundedly on repeated calls.
-    """
+    """Only the newest move can be a retry. Prose does not interrupt it."""
     target = _build_move_entry(old_concept_id, new_relative_path)
-    return any(
-        entry.label == target.label and entry.text == target.text
-        for section in parsed.sections
-        for entry in section.entries
-    )
+    for section in parsed.sections:
+        for entry in section.entries:
+            if _logged_move(entry) is not None:
+                return entry == target
+    return False
 
 
 def _insert_entry_for_date(
@@ -1269,10 +1264,10 @@ def plan_log_concept_move(
     (mirroring ``FileMovePlan.noop``) and the returned plan changes nothing
     -- neither the concept ID nor the existing log content is inspected in
     this case, since no entry is ever built or the log re-rendered.
-    Otherwise, every existing date section (not just today's) is checked for
-    an identical move already recorded; if found, the returned plan is
-    likewise unchanged -- re-logging the same move is idempotent. Otherwise a
-    new ``"Moved"`` entry is inserted at the top of today's date section
+    Retrying the most recent move in log order also leaves the plan
+    unchanged, even on a later date or after prose entries. Once another
+    move intervenes, the same route counts as a new move. Each new
+    ``"Moved"`` entry is inserted at the top of today's date section
     (created if absent, per ``_insert_entry_for_date``) and the whole log is
     re-rendered. Either way, planning delegates to
     ``plan_document_change_from_reader(..., allow_missing=True)`` so a bundle
