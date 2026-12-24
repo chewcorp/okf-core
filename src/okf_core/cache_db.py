@@ -92,10 +92,41 @@ def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
         """)
 
 
+def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
+    """Keep unscoped history without using it to infer identities."""
+    conn.execute("ALTER TABLE stable_id_paths RENAME TO unscoped_paths")
+    conn.execute("DROP INDEX idx_stable_id_last_known")
+    conn.execute("""
+        CREATE TABLE stable_id_paths (
+            field TEXT NOT NULL,
+            stable_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            is_last_known INTEGER NOT NULL CHECK (is_last_known IN (0, 1)),
+            PRIMARY KEY (field, stable_id, path)
+        )
+    """)
+    conn.execute("""
+        INSERT INTO stable_id_paths (field, stable_id, path, is_last_known)
+        SELECT '', stable_id, path, is_last_known FROM unscoped_paths
+    """)
+    conn.execute("DROP TABLE unscoped_paths")
+    conn.execute(
+        "CREATE TABLE ambiguous_paths (field TEXT, path TEXT, PRIMARY KEY (field, path))"
+    )
+    conn.execute("""
+        CREATE UNIQUE INDEX idx_stable_id_last_known
+        ON stable_id_paths(field, stable_id) WHERE is_last_known = 1
+    """)
+    conn.execute(
+        "CREATE INDEX idx_stable_id_former_path ON stable_id_paths(field, path)"
+    )
+
+
 MIGRATIONS: Final[tuple[Callable[[sqlite3.Connection], None], ...]] = (
     _migrate_0_to_1,
     _migrate_1_to_2,
     _migrate_2_to_3,
+    _migrate_3_to_4,
 )
 
 CURRENT_SCHEMA_VERSION: Final[int] = len(MIGRATIONS)
@@ -319,8 +350,9 @@ def migrate_cache(bundle: BundleConfig) -> CacheMigrationResult:
     current version; an OUTDATED file has each version step applied and
     stamped inside one ``BEGIN IMMEDIATE`` that re-classifies the file first,
     so a concurrent migrator that loses the race applies nothing. Never runs a
-    bundle scan or any hook. When upgrading to version 3 with stable_id_field
-    set, preserves unambiguous paths for that field still in concepts.
+    bundle scan or any hook. When upgrading to version 4 with stable_id_field
+    set, preserves unambiguous paths for that field still in concepts. Older
+    path history without a recorded field is retained without an active scope.
     Raises :class:`CacheMigrationError` for a newer file, a filesystem error
     creating the cache directory, or any SQLite failure, and ``ValueError``
     without ``okf_cache_dir``.
@@ -484,8 +516,8 @@ def _seed_stable_paths(conn: sqlite3.Connection, field: str) -> None:
         if stable_id is not None:
             paths[stable_id] = None if stable_id in paths else path
     conn.executemany(
-        "INSERT INTO stable_id_paths (stable_id, path, is_last_known) VALUES (?, ?, 1)",
-        ((uid, path) for uid, path in paths.items() if path is not None),
+        "INSERT INTO stable_id_paths (field, stable_id, path, is_last_known) VALUES (?, ?, ?, 1)",
+        ((field, uid, path) for uid, path in paths.items() if path is not None),
     )
 
 
@@ -502,7 +534,7 @@ def _upgrade_locked(
                 state is CacheSchemaState.OUTDATED and migrate_outdated
             ):
                 applied = _apply_migrations(conn, found)
-                if stable_id_field is not None and 3 in applied:
+                if stable_id_field is not None and 4 in applied:
                     _seed_stable_paths(conn, stable_id_field)
                 return applied
             raise CacheSchemaError(_refusal(db_path, state, found))

@@ -4,14 +4,18 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from okf_core import (
     BundleConfig,
     DocumentChangePlanningError,
+    build_bundle_graph,
     log_concept_move,
     plan_graph_repair,
     repair_graph,
+    scan_bundle,
 )
+from okf_core.cli import cli
 from okf_core.hooks import get_hook_manager, hookimpl
 
 
@@ -435,9 +439,139 @@ def test_log_move_unreadable(tmp_path: Path) -> None:
 
 
 class _ConfiguredResolver:
-    @hookimpl
+    @hookimpl(tryfirst=True)
     def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
         return Path("preferred.md") if dead_concept_id == "hit" else None
+
+
+@pytest.fixture
+def cached_move(tmp_path: Path) -> BundleConfig:
+    root = tmp_path / "docs"
+    bundle = _bundle(root).model_copy(
+        update={"stable_id_field": "id", "okf_cache_dir": root / "cache"}
+    )
+    _write(root / "hit.md", "---\ntype: Note\nid: original\n---\n# Target\n")
+    source = "---\ntype: Note\nid: source\n---\nSee [target](hit.md#target).\n"
+    _write(root / "source.md", source)
+    assert not scan_bundle(bundle).problems
+    (root / "archive").mkdir()
+    (root / "hit.md").rename(root / "archive/target.md")
+    return bundle
+
+
+@pytest.mark.parametrize("owner", ["missing", "duplicate", "unique", "none"])
+def test_cli_path_reuse(cached_move: BundleConfig, owner: str) -> None:
+    root = cached_move.bundle_root
+    _write(root / "index.md", '---\nokf_version: "0.3"\n---\n')
+    config = root.parent / "okf-core.toml"
+    _write(
+        config,
+        '[bundles.default]\nbundle_root="docs"\nokf_cache_dir="cache"\nstable_id_field="id"\n',
+    )
+    runner = CliRunner()
+    if owner != "none":
+        old = root / "hit.md"
+        note = "---\ntype: Note\nid: Z\n---\n"
+        _write(old, "Other" if owner == "missing" else note)
+        if owner == "duplicate":
+            _write(root / "z.md", note)
+        assert runner.invoke(cli, ["scan", "--config", str(config)]).exit_code == 0
+        _write(old.rename(root / "reuser.md"), "---\ntype: Note\nid: Z2\n---\n")
+    result = runner.invoke(cli, ["graph-repair", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+    expected = "archive/target.md" if owner == "none" else "hit.md"
+    assert f"[target]({expected}#target)" in (root / "source.md").read_text()
+    assert f"{int(owner != 'none')} unresolved" in result.output
+
+
+@pytest.mark.parametrize("case", ["history-hit", "history-miss", "opted-out"])
+def test_stable_move_resolver_precedence(cached_move: BundleConfig, case: str) -> None:
+    bundle = cached_move.model_copy(
+        update={"plugins": (f"{__name__}:_ConfiguredResolver",)}
+    )
+    if case == "history-miss":
+        (bundle.bundle_root / "archive/target.md").unlink()
+    scan_bundle(bundle)
+    if case == "opted-out":
+        bundle = bundle.model_copy(update={"stable_id_field": None})
+
+    expected = Path("archive/target.md" if case == "history-hit" else "preferred.md")
+    assert _resolve_move(bundle, "hit") == expected
+
+
+def test_no_history_without_opt_in(cached_move: BundleConfig) -> None:
+    scan_bundle(cached_move)
+    bundle = cached_move.model_copy(update={"stable_id_field": None})
+    assert _resolve_move(bundle, "hit") is None
+    (broken,) = plan_graph_repair(bundle).unresolved_links
+    assert broken.reason == "no-plugin-registered"
+
+
+@pytest.mark.parametrize("old", ["never-scanned", "archive/target", "hit"])
+def test_history_miss(cached_move: BundleConfig, old: str) -> None:
+    scan_bundle(cached_move)
+    if old == "hit":
+        _write(
+            cached_move.bundle_root / "copy.md", "---\ntype: Note\nid: original\n---\n"
+        )
+        scan_bundle(cached_move)
+    assert _resolve_move(cached_move, old) is None
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("field-change", None),
+        ("legacy-root", "../archive/target.md"),
+        ("legacy-conflict", None),
+        ("legacy-untracked", None),
+        ("legacy-existing", None),
+        ("legacy-scan-only", None),
+        ("frontmatter", None),
+        ("empty-label", "archive/target.md"),
+    ],
+)
+def test_graph_repair_limits_history_to_the_original_body_target(
+    cached_move: BundleConfig, case: str, expected: str | None
+) -> None:
+    bundle = cached_move
+    root = bundle.bundle_root
+    source = root / "source.md"
+    if case == "field-change":
+        bundle = bundle.model_copy(update={"stable_id_field": "uid"})
+        _write(root / "other.md", "---\ntype: Note\nuid: original\n---\n")
+    elif case.startswith("legacy-"):
+        root.joinpath("topics").mkdir()
+        source = source.rename(root / "topics/source.md")
+        old = root / "topics/hit.md"
+        target = root / "archive/target.md"
+        target.rename(root / "hit.md")
+        if case in {"legacy-conflict", "legacy-untracked"}:
+            tracked = "---\ntype: Note\nid: other\n---\n"
+            _write(old, tracked if case == "legacy-conflict" else "Other")
+            scan_bundle(bundle)
+            old.rename(root / "other.md")
+        if case in {"legacy-root", "legacy-existing"}:
+            build_bundle_graph(bundle)
+        (root / "hit.md").rename(target)
+        if case == "legacy-existing":
+            _write(old, "Excluded")
+            bundle = bundle.model_copy(update={"exclude": ("topics/hit.md",)})
+    elif case == "frontmatter":
+        _write(source, "---\ntype: Note\nid: source\nsuperseded_by: hit.md\n---\n")
+    else:
+        _write(source, "---\ntype: Note\nid: source\n---\n[](hit.md)\n")
+    original = source.read_text(encoding="utf-8")
+
+    result = repair_graph(bundle)
+    if expected is None:
+        assert result.updated_files == ()
+        assert len(result.unresolved_links) == 1
+        assert source.read_text(encoding="utf-8") == original
+    else:
+        assert result.updated_files == (source,)
+        assert not result.unresolved_links
+        assert f"]({expected}" in source.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("old", ["hit", "miss"])

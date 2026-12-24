@@ -2615,7 +2615,7 @@ def test_index_malformed_directory_metadata_exits_1(tmp_path: Path) -> None:
 # okf migrate-db, and how the other commands report a stale cache
 # ---------------------------------------------------------------------------
 
-_MIGRATE_SENTENCE = "cache schema version 0 requires migration to 3; run okf migrate-db"
+_MIGRATE_SENTENCE = "cache schema version 0 requires migration to 4; run okf migrate-db"
 
 
 def _write_cached_bundle_config(tmp_path: Path) -> Path:
@@ -2693,16 +2693,16 @@ def test_migrate_db_upgrades_legacy_cache(tmp_path: Path) -> None:
         "db_path": str(db_path),
         "found_state": "outdated",
         "found_version": 0,
-        "current_version": 3,
+        "current_version": 4,
         "dry_run": False,
         "changed": True,
-        "applied_versions": [1, 2, 3],
+        "applied_versions": [1, 2, 3, 4],
     }
     assert (
         result.stderr.strip()
-        == "Migrated cache for bundle 'default' from schema version 0 to 3"
+        == "Migrated cache for bundle 'default' from schema version 0 to 4"
     )
-    assert _user_version(db_path) == 3
+    assert _user_version(db_path) == 4
     with sqlite3.connect(db_path) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(concepts);")}
         indexes = {
@@ -2717,6 +2717,7 @@ def test_migrate_db_upgrades_legacy_cache(tmp_path: Path) -> None:
         "idx_links_source",
         "idx_concepts_path",
         "idx_stable_id_last_known",
+        "idx_stable_id_former_path",
     }
 
 
@@ -2737,7 +2738,7 @@ def test_migrate_db_is_idempotent(tmp_path: Path) -> None:
     assert data["applied_versions"] == []
     assert (
         result.stderr.strip()
-        == "Cache for bundle 'default' is already at schema version 3"
+        == "Cache for bundle 'default' is already at schema version 4"
     )
 
 
@@ -2753,9 +2754,9 @@ def test_migrate_db_initializes_missing_cache(tmp_path: Path) -> None:
     assert data["changed"] is True
     assert (
         result.stderr.strip()
-        == "Initialized cache for bundle 'default' at schema version 3"
+        == "Initialized cache for bundle 'default' at schema version 4"
     )
-    assert _user_version(tmp_path / ".okf-cache" / "okf-cache.db") == 3
+    assert _user_version(tmp_path / ".okf-cache" / "okf-cache.db") == 4
 
 
 def test_migrate_db_dry_run_reports_without_stamping(tmp_path: Path) -> None:
@@ -2772,13 +2773,13 @@ def test_migrate_db_dry_run_reports_without_stamping(tmp_path: Path) -> None:
         "db_path": str(db_path),
         "found_state": "outdated",
         "found_version": 0,
-        "current_version": 3,
+        "current_version": 4,
         "dry_run": True,
         "would_change": True,
     }
     assert (
         result.stderr.strip()
-        == "Dry run: would migrate cache for bundle 'default' from schema version 0 to 3"
+        == "Dry run: would migrate cache for bundle 'default' from schema version 0 to 4"
     )
     assert _user_version(db_path) == 0
     with sqlite3.connect(db_path) as conn:
@@ -2799,7 +2800,7 @@ def test_migrate_db_dry_run_on_missing_cache_creates_nothing(tmp_path: Path) -> 
     assert data["would_change"] is True
     assert (
         result.stderr.strip()
-        == "Dry run: would initialize cache for bundle 'default' at schema version 3"
+        == "Dry run: would initialize cache for bundle 'default' at schema version 4"
     )
     assert not (tmp_path / ".okf-cache").exists()
 
@@ -2823,7 +2824,7 @@ def test_migrate_db_newer_cache_exits_1(tmp_path: Path, extra_args: list[str]) -
     db_path = tmp_path / ".okf-cache" / "okf-cache.db"
     db_path.parent.mkdir(parents=True)
     with sqlite3.connect(db_path) as conn:
-        conn.execute("PRAGMA user_version = 4;")
+        conn.execute("PRAGMA user_version = 5;")
 
     result = _runner().invoke(
         cli, ["migrate-db", "--config", str(config_path), *extra_args]
@@ -2831,9 +2832,9 @@ def test_migrate_db_newer_cache_exits_1(tmp_path: Path, extra_args: list[str]) -
 
     assert result.exit_code == 1
     assert "Cache migration error:" in result.stderr
-    assert "newer than the supported version 3" in result.stderr
+    assert "newer than the supported version 4" in result.stderr
     assert result.stdout == ""
-    assert _user_version(db_path) == 4
+    assert _user_version(db_path) == 5
 
 
 def test_migrate_db_unopenable_cache_exits_1(tmp_path: Path) -> None:

@@ -23,6 +23,61 @@ from okf_core.manifest import (
 from okf_core.paths import ConceptPathError, path_to_concept_id, resolve_okf_path
 
 
+class StableIdMoveResolver:
+    """Resolve former paths against the cache refreshed by graph repair's scan."""
+
+    def __init__(self, db: CacheDatabase, field: str) -> None:
+        self.db = db
+        self.field = field
+
+    @hookimpl(tryfirst=True)
+    def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
+        """Return the new bundle-relative path for an unambiguous, live ID."""
+        return self.find_move(dead_concept_id, dead_concept_id)
+
+    def find_move(
+        self, dead_id: str, alternate_id: str, link: ConceptLink | None = None
+    ) -> Path | None:
+        """Look up former Markdown paths with a single historical owner."""
+        with contextlib.closing(self.db.connect()) as conn:
+            row = conn.execute(
+                """
+                WITH former_owner AS (
+                    SELECT MIN(stable_id) AS stable_id
+                    FROM stable_id_paths
+                    WHERE field = :field AND path IN (:old_path, :alternate)
+                    HAVING COUNT(DISTINCT stable_id) = 1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM ambiguous_paths
+                           WHERE field = :field AND path IN (:old_path, :alternate)
+                       )
+                       AND (MAX(path = :old_path) OR EXISTS (
+                           SELECT 1 FROM links
+                           WHERE source_concept_id = :source AND target = :href
+                             AND target_concept_id = :root_id
+                       ))
+                )
+                SELECT latest.path
+                FROM former_owner
+                JOIN stable_id_paths AS latest USING (stable_id)
+                JOIN concepts AS live USING (stable_id)
+                WHERE latest.field = :field AND latest.is_last_known = 1
+                    AND latest.path NOT IN (:old_path, :alternate)
+                GROUP BY latest.path
+                HAVING COUNT(*) = 1 AND MIN(live.path) = latest.path
+                """,
+                {
+                    "field": self.field,
+                    "old_path": f"{dead_id}.md",
+                    "alternate": f"{alternate_id}.md",
+                    "root_id": alternate_id,
+                    "source": link.source_concept_id if link else None,
+                    "href": link.target if link else None,
+                },
+            ).fetchone()
+        return Path(row[0]) if row is not None else None
+
+
 class SqliteCachePlugin:
     """SQLite caching plugin for OKF operations.
 
@@ -156,7 +211,8 @@ class SqliteCachePlugin:
         }
         known = dict(
             conn.execute(
-                "SELECT stable_id, path FROM stable_id_paths WHERE is_last_known = 1"
+                "SELECT stable_id, path FROM stable_id_paths WHERE field = ? AND is_last_known = 1",
+                (self.bundle.stable_id_field,),
             )
         )
         changes = []
@@ -168,21 +224,36 @@ class SqliteCachePlugin:
                 changes.append((entry.stable_id, path))
         return changes
 
-    @staticmethod
+    def _new_ambiguities(
+        self, conn: sqlite3.Connection, manifest: BundleManifest
+    ) -> set[str]:
+        field = self.bundle.stable_id_field
+        if field is None or not manifest.problems:
+            return set()
+        root = self.bundle.bundle_root.resolve()
+        paths = {
+            problem.path.relative_to(root).as_posix()
+            for problem in manifest.problems
+            if problem.kind in {"stable-id-missing", "stable-id-conflict"}
+        }
+        sql = "SELECT path FROM ambiguous_paths WHERE field = ?"
+        known = conn.execute(sql, (field,))
+        return paths.difference(path for (path,) in known)
+
     def _record_stable_paths(
-        conn: sqlite3.Connection, changes: list[tuple[str, str]]
+        self, conn: sqlite3.Connection, changes: list[tuple[str, str]]
     ) -> None:
         conn.executemany(
-            "UPDATE stable_id_paths SET is_last_known = 0 WHERE stable_id = ? AND is_last_known = 1",
-            ((stable_id,) for stable_id, _ in changes),
+            "UPDATE stable_id_paths SET is_last_known = 0 WHERE field = ? AND stable_id = ? AND is_last_known = 1",
+            ((self.bundle.stable_id_field, stable_id) for stable_id, _ in changes),
         )
         conn.executemany(
             """
-            INSERT INTO stable_id_paths (stable_id, path, is_last_known)
-            VALUES (?, ?, 1)
-            ON CONFLICT(stable_id, path) DO UPDATE SET is_last_known = 1
+            INSERT INTO stable_id_paths (field, stable_id, path, is_last_known)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT(field, stable_id, path) DO UPDATE SET is_last_known = 1
             """,
-            changes,
+            ((self.bundle.stable_id_field, uid, path) for uid, path in changes),
         )
 
     @hookimpl
@@ -204,10 +275,11 @@ class SqliteCachePlugin:
             }
             obsolete_ids = cached_ids - active_ids
             changed_paths = self._changed_stable_paths(self._conn, manifest)
+            ambiguous = self._new_ambiguities(self._conn, manifest)
 
             # Flush every buffered write plus the obsolete-row pruning in one
             # short transaction. Nothing to flush (warm cache) skips the lock.
-            if self._concept_ops or obsolete_ids or changed_paths:
+            if self._concept_ops or obsolete_ids or changed_paths or ambiguous:
                 with _write_transaction(self._conn) as conn:
                     for kind, params in self._concept_ops.values():
                         self._apply_concept_op(conn, kind, params)
@@ -217,6 +289,11 @@ class SqliteCachePlugin:
                         conn.executemany(
                             "DELETE FROM concepts WHERE concept_id = ?",
                             [(obs_id,) for obs_id in obsolete_ids],
+                        )
+                    if ambiguous:
+                        conn.executemany(
+                            "INSERT OR IGNORE INTO ambiguous_paths (field, path) VALUES (?, ?)",
+                            ((self.bundle.stable_id_field, path) for path in ambiguous),
                         )
         finally:
             # Always drop buffers and close the phase connection, even if the

@@ -1934,9 +1934,10 @@ def graph_repair_cmd(
 ) -> None:
     """Repair broken concept links whose target moved, via registered hooks.
 
-    Every broken link in the bundle is checked against any plugin
-    implementing the okf_fetch_moved_concept_path hook. As a last resort,
-    follow moves recorded by log_concept_move in the bundle's root log.md.
+    With stable_id_field and a usable cache, check that field's path history
+    first for Markdown body links. Missing or duplicate IDs mark paths ambiguous.
+    If history can't resolve the link, ask configured plugins via
+    okf_fetch_moved_concept_path, then check the bundle's root log.md.
     Unresolved links are reported and do not affect the exit code.
     """
     _, bundle = _load(config_path, bundle_name)
@@ -2015,7 +2016,7 @@ def migrate_db_cmd(
     applies each pending version step inside one write transaction and
     stamps PRAGMA user_version; a missing or empty file is created at the
     current version, and a file already at the current version is left
-    untouched. Schema version 3 adds path history for bundles that set
+    untouched. Schema version 4 scopes path history to the configured
     stable_id_field and keeps unique IDs and paths still in the cache.
     The next graph build refreshes links cached before Markdown
     link titles were stored. Exit 0 in every one of those cases, 2 when the
