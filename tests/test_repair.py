@@ -482,21 +482,21 @@ class _FirstConfiguredResolver(_ConfiguredResolver):
         return super().okf_fetch_moved_concept_path(dead_concept_id)
 
 
-@pytest.mark.parametrize("opted_in", [True, False])
-def test_stable_move_resolver_precedence(
-    cached_move: BundleConfig, opted_in: bool
-) -> None:
+@pytest.mark.parametrize("case", ["history-hit", "history-miss", "opted-out"])
+def test_stable_move_resolver_precedence(cached_move: BundleConfig, case: str) -> None:
     bundle = cached_move.model_copy(
         update={"plugins": (f"{__name__}:_FirstConfiguredResolver",)}
     )
     root = bundle.bundle_root
     _write(root / "fallback.md", "---\ntype: Note\nid: fallback\n---\n")
     log_concept_move(bundle, "hit", "fallback.md", today=date(2026, 1, 1))
+    if case == "history-miss":
+        (root / "archive/target.md").unlink()
     scan_bundle(bundle)
-    if not opted_in:
+    if case == "opted-out":
         bundle = bundle.model_copy(update={"stable_id_field": None})
 
-    expected = Path("archive/target.md" if opted_in else "preferred.md")
+    expected = Path("archive/target.md" if case == "history-hit" else "preferred.md")
     assert _resolve_move(bundle, "hit") == expected
 
 
@@ -546,16 +546,50 @@ def test_stable_move_history_lookup(
     assert _resolve_move(cached_move, old_id) == expected
 
 
-def test_stable_move_lookup_miss_defers_to_project_plugin(
-    cached_move: BundleConfig,
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("field-change", None),
+        ("legacy-root", "../archive/target.md"),
+        ("legacy-conflict", None),
+        ("frontmatter", None),
+        ("empty-label", "archive/target.md"),
+    ],
+)
+def test_graph_repair_limits_history_to_the_original_body_target(
+    cached_move: BundleConfig, case: str, expected: str | None
 ) -> None:
-    bundle = cached_move.model_copy(
-        update={"plugins": (f"{__name__}:_ConfiguredResolver",)}
-    )
-    (bundle.bundle_root / "archive/target.md").unlink()
-    scan_bundle(bundle)
+    bundle = cached_move
+    root = bundle.bundle_root
+    source = root / "source.md"
+    if case == "field-change":
+        bundle = bundle.model_copy(update={"stable_id_field": "uid"})
+        _write(root / "other.md", "---\ntype: Note\nuid: original\n---\n")
+    elif case in {"legacy-root", "legacy-conflict"}:
+        root.joinpath("topics").mkdir()
+        source = source.rename(root / "topics/source.md")
+        if case == "legacy-conflict":
+            old = root / "topics/hit.md"
+            _write(old, "---\ntype: Note\nid: other\n---\n")
+            scan_bundle(bundle)
+            old.rename(root / "other.md")
+    elif case == "frontmatter":
+        _write(source, "---\ntype: Note\nid: source\nsuperseded_by: hit.md\n---\n")
+    else:
+        _write(source, "---\ntype: Note\nid: source\n---\n[](hit.md)\n")
+    original = source.read_text(encoding="utf-8")
 
-    assert _resolve_move(bundle, "hit") == Path("preferred.md")
+    result = repair_graph(bundle)
+    if expected is None:
+        assert result.updated_files == ()
+        assert [item.link.target for item in result.unresolved_links] == (
+            ["hit.md" if case == "frontmatter" else "hit.md#target"]
+        )
+        assert source.read_text(encoding="utf-8") == original
+    else:
+        assert result.updated_files == (source,)
+        assert not result.unresolved_links
+        assert f"]({expected}" in source.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("old", ["hit", "miss"])

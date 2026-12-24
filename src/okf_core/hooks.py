@@ -57,6 +57,7 @@ from okf_core.cache_db import (
 from okf_core.config import BundleConfig, ConfigError
 
 if TYPE_CHECKING:
+    from okf_core.cache import StableIdMoveResolver
     from okf_core.graph import BundleGraph, ConceptLink, GraphProblem
     from okf_core.manifest import BundleManifest, ConceptManifestEntry, ManifestProblem
 
@@ -215,6 +216,7 @@ class OkfPluginManager(pluggy.PluginManager):
     def __init__(self, project_name: str) -> None:
         super().__init__(project_name)
         self.cache_problems: tuple[CacheProblem, ...] = ()
+        self.stable_id_move_resolver: StableIdMoveResolver | None = None
 
 
 def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
@@ -257,7 +259,10 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
 
             pm.register(SqliteCachePlugin(bundle, db))
             if bundle.stable_id_field is not None:
-                pm.register(StableIdMoveResolver(db))
+                pm.stable_id_move_resolver = StableIdMoveResolver(
+                    db, bundle.stable_id_field
+                )
+                pm.register(pm.stable_id_move_resolver)
         pm.cache_problems = problems
 
     if (bundle.bundle_root / "log.md").is_file():

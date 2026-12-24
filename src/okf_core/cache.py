@@ -26,32 +26,40 @@ from okf_core.paths import ConceptPathError, path_to_concept_id, resolve_okf_pat
 class StableIdMoveResolver:
     """Resolve former paths against the cache refreshed by graph repair's scan."""
 
-    def __init__(self, db: CacheDatabase) -> None:
+    def __init__(self, db: CacheDatabase, field: str) -> None:
         self.db = db
+        self.field = field
 
     @hookimpl(tryfirst=True)
     def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
         """Return the new bundle-relative path for an unambiguous, live ID."""
-        # History stores the bundle-relative Markdown path, including its
-        # extension. Count all old owners, even if some no longer exist.
+        return self.find_move(dead_concept_id, dead_concept_id)
+
+    def find_move(self, dead_id: str, alternate_id: str) -> Path | None:
+        """Look up former Markdown paths with a single historical owner."""
         with contextlib.closing(self.db.connect()) as conn:
             row = conn.execute(
                 """
                 WITH former_owner AS (
                     SELECT MIN(stable_id) AS stable_id
                     FROM stable_id_paths
-                    WHERE path = :old_path
-                    HAVING COUNT(*) = 1
+                    WHERE field = :field AND path IN (:old_path, :alternate)
+                    HAVING COUNT(DISTINCT stable_id) = 1
                 )
                 SELECT latest.path
                 FROM former_owner
                 JOIN stable_id_paths AS latest USING (stable_id)
                 JOIN concepts AS live USING (stable_id)
-                WHERE latest.is_last_known = 1 AND latest.path != :old_path
+                WHERE latest.field = :field AND latest.is_last_known = 1
+                    AND latest.path NOT IN (:old_path, :alternate)
                 GROUP BY latest.path
                 HAVING COUNT(*) = 1 AND MIN(live.path) = latest.path
                 """,
-                {"old_path": f"{dead_concept_id}.md"},
+                {
+                    "field": self.field,
+                    "old_path": f"{dead_id}.md",
+                    "alternate": f"{alternate_id}.md",
+                },
             ).fetchone()
         return Path(row[0]) if row is not None else None
 
@@ -182,14 +190,16 @@ class SqliteCachePlugin:
         self, conn: sqlite3.Connection, manifest: BundleManifest
     ) -> list[tuple[str, str]]:
         """Include cache hits after migration and leave conflicting IDs alone."""
-        if self.bundle.stable_id_field is None:
+        field = self.bundle.stable_id_field
+        if field is None:
             return []
         conflicts = {
             p.path for p in manifest.problems if p.kind == "stable-id-conflict"
         }
         known = dict(
             conn.execute(
-                "SELECT stable_id, path FROM stable_id_paths WHERE is_last_known = 1"
+                "SELECT stable_id, path FROM stable_id_paths WHERE field = ? AND is_last_known = 1",
+                (field,),
             )
         )
         changes = []
@@ -201,21 +211,23 @@ class SqliteCachePlugin:
                 changes.append((entry.stable_id, path))
         return changes
 
-    @staticmethod
     def _record_stable_paths(
-        conn: sqlite3.Connection, changes: list[tuple[str, str]]
+        self, conn: sqlite3.Connection, changes: list[tuple[str, str]]
     ) -> None:
         conn.executemany(
-            "UPDATE stable_id_paths SET is_last_known = 0 WHERE stable_id = ? AND is_last_known = 1",
-            ((stable_id,) for stable_id, _ in changes),
+            "UPDATE stable_id_paths SET is_last_known = 0 WHERE field = ? AND stable_id = ? AND is_last_known = 1",
+            ((self.bundle.stable_id_field, stable_id) for stable_id, _ in changes),
         )
         conn.executemany(
             """
-            INSERT INTO stable_id_paths (stable_id, path, is_last_known)
-            VALUES (?, ?, 1)
-            ON CONFLICT(stable_id, path) DO UPDATE SET is_last_known = 1
+            INSERT INTO stable_id_paths (field, stable_id, path, is_last_known)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT(field, stable_id, path) DO UPDATE SET is_last_known = 1
             """,
-            changes,
+            (
+                (self.bundle.stable_id_field, stable_id, path)
+                for stable_id, path in changes
+            ),
         )
 
     @hookimpl
