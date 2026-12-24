@@ -145,6 +145,46 @@ class SqliteCachePlugin:
             (source_concept_id,),
         )
 
+    def _changed_stable_paths(
+        self, conn: sqlite3.Connection, manifest: BundleManifest
+    ) -> list[tuple[str, str]]:
+        """Include cache hits after migration and leave conflicting IDs alone."""
+        if self.bundle.stable_id_field is None:
+            return []
+        conflicts = {
+            p.path for p in manifest.problems if p.kind == "stable-id-conflict"
+        }
+        known = dict(
+            conn.execute(
+                "SELECT stable_id, path FROM stable_id_paths WHERE is_last_known = 1"
+            )
+        )
+        changes = []
+        for entry in manifest.concepts:
+            if entry.stable_id is None or entry.path in conflicts:
+                continue
+            path = entry.path.relative_to(entry.bundle_root).as_posix()
+            if known.get(entry.stable_id) != path:
+                changes.append((entry.stable_id, path))
+        return changes
+
+    @staticmethod
+    def _record_stable_paths(
+        conn: sqlite3.Connection, changes: list[tuple[str, str]]
+    ) -> None:
+        conn.executemany(
+            "UPDATE stable_id_paths SET is_last_known = 0 WHERE stable_id = ? AND is_last_known = 1",
+            ((stable_id,) for stable_id, _ in changes),
+        )
+        conn.executemany(
+            """
+            INSERT INTO stable_id_paths (stable_id, path, is_last_known)
+            VALUES (?, ?, 1)
+            ON CONFLICT(stable_id, path) DO UPDATE SET is_last_known = 1
+            """,
+            changes,
+        )
+
     @hookimpl
     def okf_start_scan(self) -> None:
         self._begin_batch()
@@ -163,13 +203,16 @@ class SqliteCachePlugin:
                 row[0] for row in self._conn.execute("SELECT concept_id FROM concepts")
             }
             obsolete_ids = cached_ids - active_ids
+            changed_paths = self._changed_stable_paths(self._conn, manifest)
 
             # Flush every buffered write plus the obsolete-row pruning in one
             # short transaction. Nothing to flush (warm cache) skips the lock.
-            if self._concept_ops or obsolete_ids:
+            if self._concept_ops or obsolete_ids or changed_paths:
                 with _write_transaction(self._conn) as conn:
                     for kind, params in self._concept_ops.values():
                         self._apply_concept_op(conn, kind, params)
+                    if changed_paths:
+                        self._record_stable_paths(conn, changed_paths)
                     if obsolete_ids:
                         conn.executemany(
                             "DELETE FROM concepts WHERE concept_id = ?",

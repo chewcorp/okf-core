@@ -85,7 +85,11 @@ class BundleManifest:
 
 
 def scan_bundle(bundle: BundleConfig) -> BundleManifest:
-    """Scan a configured bundle into concept entries and non-fatal problems."""
+    """Scan a configured bundle into concept entries and non-fatal problems.
+
+    With both okf_cache_dir and stable_id_field configured, the cache keeps
+    each unambiguous stable ID's last known path and earlier paths.
+    """
     root = bundle.bundle_root.resolve(strict=False)
     if not root.is_dir():
         return BundleManifest(
@@ -252,7 +256,12 @@ def _scan_concept_path(
                 message=f"Missing required stable ID field '{bundle.stable_id_field}'",
             )
         else:
-            stable_id = str(val).strip()
+            # Cache hits read timestamps from the frozen ISO representation.
+            stable_id = (
+                val.isoformat()
+                if isinstance(val, datetime.datetime)
+                else str(val).strip()
+            )
 
     entry = ConceptManifestEntry(
         concept_id=concept_id,

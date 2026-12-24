@@ -121,6 +121,8 @@ bundle_root = "docs"
 stable_id_field = "id"
 ```
 
+When the bundle also sets `okf_cache_dir`, scans record each distinct bundle-relative path for a stable ID in `stable_id_paths`. The row with `is_last_known = 1` identifies the most recent path, even after the document disappears from the scan. Earlier paths remain in the cache. A missing or duplicate ID still produces a scan problem and leaves that ID’s history unchanged. Removing `stable_id_field` stops recording paths and keeps existing history.
+
 ### Local hook plugins
 
 Only use trusted configurations. **A bundle's `plugins` list runs Python code
@@ -277,7 +279,7 @@ Output: `{"bundle": "...", "query": "...", "results": [...], "problems": [...]}`
 
 Each result includes `concept_id`, `path`, `title`, `description`, `score`, and `snippets`. Search covers title, description, configured `listing_fields`, and Markdown body text. Search is intended for scale support and seed discovery before context packing; `index.md`, `list-concepts`, and explicit context seeds remain the primary progressive-disclosure surfaces.
 
-Missing `okf_cache_dir`, config errors, unknown bundles, and invalid limits exit `2`. So does a cache database that cannot be opened, or whose schema is not current: a cache written by an older `okf-core` exits `2` with `cache schema version 0 requires migration to 1; run okf migrate-db` (see [`okf migrate-db`](#okf-migrate-db)), and one written by a newer `okf-core` exits `2` asking you to upgrade. Unlike `scan` or `graph`, search cannot run without the cache, so it fails rather than reporting `cache_problems`.
+Missing `okf_cache_dir`, config errors, unknown bundles, and invalid limits exit `2`. So does a cache database that cannot be opened, or whose schema is not current: a cache written by an older `okf-core` exits `2` with `cache schema version 0 requires migration to 3; run okf migrate-db` (see [`okf migrate-db`](#okf-migrate-db)), and one written by a newer `okf-core` exits `2` asking you to upgrade. Unlike `scan` or `graph`, search cannot run without the cache, so it fails rather than reporting `cache_problems`.
 
 ### `okf similar`
 
@@ -508,7 +510,9 @@ Brings a bundle's SQLite cache database (`<okf_cache_dir>/okf-cache.db`) to the 
 okf migrate-db [--config PATH] [--bundle NAME] [--dry-run]
 ```
 
-The cache schema is versioned through SQLite's `PRAGMA user_version`; this release's schema version is `2`. Version 2 stores Markdown link titles; migration marks cached links for refresh on the next graph build. Ordinary commands never change the schema of an existing cache file. When the file was written by an older `okf-core` -- every release from 0.4.0 through 0.5.1 wrote the cache without a version stamp -- `scan`, `list-concepts`, `graph`, and `context` run without the cache and report it under `cache_problems`, while `search` and `unlinked-mentions` exit `2` with a message such as `cache schema version 1 requires migration to 2; run okf migrate-db`. A cache file that does not exist yet (or exists but holds none of the cache's tables) is created at the current version by whichever command first needs it, so `migrate-db` is only needed after upgrading `okf-core` across a schema change.
+SQLite's `PRAGMA user_version` records the cache schema version. Version 3 adds a table for stable ID paths. When the bundle sets `stable_id_field`, migration preserves unambiguous ID and path pairs still in the cache. It cannot recover paths already pruned. Upgrades from before version 2 also mark cached links for refresh on the next graph build so they include Markdown link titles.
+
+Ordinary commands never change the schema of an existing cache file. When the file was written by an older `okf-core` -- every release from 0.4.0 through 0.5.1 wrote the cache without a version stamp -- `scan`, `list-concepts`, `graph`, and `context` run without the cache and report it under `cache_problems`, while `search` and `unlinked-mentions` exit `2` with a message such as `cache schema version 2 requires migration to 3; run okf migrate-db`. A cache file that does not exist yet (or exists but holds none of the cache's tables) is created at the current version by whichever command first needs it, so `migrate-db` is only needed after upgrading `okf-core` across a schema change.
 
 `migrate-db` applies each pending version step inside one write transaction and then stamps `user_version`. It never scans the bundle or runs hooks, and it is idempotent: a second run reports `changed: false` and writes nothing. `--dry-run` reports what would happen without writing anything, and does not create a missing file either.
 
