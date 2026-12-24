@@ -1,4 +1,7 @@
-"""Orientation guidance content for OKF bundles."""
+"""Orientation guidance content for OKF bundles.
+
+Keep the guide local. Only an explicit ``okf pull`` fetches a configured source.
+"""
 
 ORIENTATION_GUIDE = """# OKF Bundle Agent & Developer Orientation
 
