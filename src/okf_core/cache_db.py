@@ -110,6 +110,9 @@ def _migrate_3_to_4(conn: sqlite3.Connection) -> None:
         SELECT '', stable_id, path, is_last_known FROM unscoped_paths
     """)
     conn.execute("DROP TABLE unscoped_paths")
+    conn.execute(
+        "CREATE TABLE ambiguous_paths (field TEXT, path TEXT, PRIMARY KEY (field, path))"
+    )
     conn.execute("""
         CREATE UNIQUE INDEX idx_stable_id_last_known
         ON stable_id_paths(field, stable_id) WHERE is_last_known = 1

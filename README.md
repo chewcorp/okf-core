@@ -121,7 +121,7 @@ bundle_root = "docs"
 stable_id_field = "id"
 ```
 
-When the bundle also sets `okf_cache_dir`, scans record each distinct bundle-relative path per configured field and stable ID in `stable_id_paths`. The row with `is_last_known = 1` identifies the most recent path, even after the document disappears from the scan. Earlier paths remain in the cache. A missing or duplicate ID still produces a scan problem and leaves that ID’s history unchanged. Removing `stable_id_field` stops recording paths and keeps existing history.
+When the bundle also sets `okf_cache_dir`, scans record each distinct bundle-relative path per configured field and stable ID in `stable_id_paths`. The row with `is_last_known = 1` identifies the most recent path, even after the document disappears from the scan. Earlier paths remain in the cache. A missing or duplicate ID produces a scan problem and marks the path ambiguous for that field. Future history lookups defer for that path, even after the note moves or gains a unique ID. Removing `stable_id_field` stops recording paths and keeps existing history.
 
 ### Local hook plugins
 

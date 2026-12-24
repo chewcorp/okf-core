@@ -1935,7 +1935,7 @@ def graph_repair_cmd(
     """Repair broken concept links whose target moved, via registered hooks.
 
     With stable_id_field and a usable cache, check that field's path history
-    first for Markdown body links.
+    first for Markdown body links. Missing or duplicate IDs mark paths ambiguous.
     If history can't resolve the link, ask configured plugins via
     okf_fetch_moved_concept_path, then check the bundle's root log.md.
     Unresolved links are reported and do not affect the exit code.

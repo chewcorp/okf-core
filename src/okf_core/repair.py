@@ -118,7 +118,6 @@ class _MovePathLookup:
             bundle_declared_okf_version(bundle)
         )
         self.entries = {entry.concept_id: entry for entry in manifest.concepts}
-        self.body_targets: dict[str, set[str]] = {}
         self.history_paths: dict[tuple[str, str], Path | None] = {}
         self.fallback_paths: dict[str, Path | None] = {}
 
@@ -152,13 +151,8 @@ class _MovePathLookup:
         # link can have that shape too, so check its href against the body.
         if link.text or link.title is not None:
             return True
-        source_id = link.source_concept_id
-        if source_id not in self.body_targets:
-            self.body_targets[source_id] = {
-                item.target
-                for item in extract_markdown_links(self.entries[source_id].body)
-            }
-        return link.target in self.body_targets[source_id]
+        body = self.entries[link.source_concept_id].body
+        return any(item.target == link.target for item in extract_markdown_links(body))
 
     def _legacy_root_id(self, link: ConceptLink) -> str | None:
         root_source = _MinimalEntry(

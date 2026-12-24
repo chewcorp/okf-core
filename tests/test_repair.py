@@ -439,7 +439,7 @@ def test_log_move_unreadable(tmp_path: Path) -> None:
 
 
 class _ConfiguredResolver:
-    @hookimpl
+    @hookimpl(tryfirst=True)
     def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
         return Path("preferred.md") if dead_concept_id == "hit" else None
 
@@ -461,32 +461,37 @@ def cached_move(tmp_path: Path) -> BundleConfig:
     return bundle
 
 
-def test_graph_repair_cli_uses_stable_id_history(cached_move: BundleConfig) -> None:
-    config_path = cached_move.bundle_root.parent / "okf-core.toml"
+@pytest.mark.parametrize("owner", ["missing", "duplicate", "unique", "none"])
+def test_graph_repair_cli_after_path_reuse(
+    cached_move: BundleConfig, owner: str
+) -> None:
+    root = cached_move.bundle_root
+    _write(root / "index.md", '---\nokf_version: "0.3"\n---\n')
+    config = root.parent / "okf-core.toml"
     _write(
-        config_path,
-        '[bundles.default]\nbundle_root = "docs"\nokf_cache_dir = "cache"\n'
-        'stable_id_field = "id"\n',
+        config,
+        '[bundles.default]\nbundle_root="docs"\nokf_cache_dir="cache"\nstable_id_field="id"\n',
     )
-    result = CliRunner().invoke(cli, ["graph-repair", "--config", str(config_path)])
-
+    runner = CliRunner()
+    if owner != "none":
+        old = root / "hit.md"
+        note = "---\ntype: Note\nid: Z\n---\n"
+        _write(old, "Other" if owner == "missing" else note)
+        if owner == "duplicate":
+            _write(root / "z.md", note)
+        assert runner.invoke(cli, ["scan", "--config", str(config)]).exit_code == 0
+        _write(old.rename(root / "reuser.md"), "---\ntype: Note\nid: Z2\n---\n")
+    result = runner.invoke(cli, ["graph-repair", "--config", str(config)])
     assert result.exit_code == 0, result.output
-    assert "Resolved 1 link(s), 0 unresolved" in result.output
-    assert "[target](archive/target.md#target)" in (
-        cached_move.bundle_root / "source.md"
-    ).read_text(encoding="utf-8")
-
-
-class _FirstConfiguredResolver(_ConfiguredResolver):
-    @hookimpl(tryfirst=True)
-    def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
-        return super().okf_fetch_moved_concept_path(dead_concept_id)
+    expected = "archive/target.md" if owner == "none" else "hit.md"
+    assert f"[target]({expected}#target)" in (root / "source.md").read_text()
+    assert f"{int(owner != 'none')} unresolved" in result.output
 
 
 @pytest.mark.parametrize("case", ["history-hit", "history-miss", "opted-out"])
 def test_stable_move_resolver_precedence(cached_move: BundleConfig, case: str) -> None:
     bundle = cached_move.model_copy(
-        update={"plugins": (f"{__name__}:_FirstConfiguredResolver",)}
+        update={"plugins": (f"{__name__}:_ConfiguredResolver",)}
     )
     root = bundle.bundle_root
     if case == "history-miss":
@@ -510,39 +515,17 @@ def test_stable_move_resolver_is_absent_without_opt_in(
     )
 
 
-@pytest.mark.parametrize(
-    ("history", "expected"),
-    [
-        ("unknown", None),
-        ("unmoved", None),
-        ("unique", Path("archive/target.md")),
-        ("reused", None),
-        ("duplicate", None),
-        ("deleted", None),
-    ],
-)
-def test_stable_move_history_lookup(
-    cached_move: BundleConfig, history: str, expected: Path | None
-) -> None:
-    root = cached_move.bundle_root
-    old_id = "hit"
+@pytest.mark.parametrize("old", ["never-scanned", "archive/target"])
+def test_stable_move_needs_a_former_path(cached_move: BundleConfig, old: str) -> None:
     scan_bundle(cached_move)
-    if history == "unknown":
-        old_id = "never-scanned"
-    elif history == "unmoved":
-        old_id = "archive/target"
-    elif history == "reused":
-        _write(root / "hit.md", "---\ntype: Note\nid: second-owner\n---\n")
-        scan_bundle(cached_move)
-        (root / "hit.md").unlink()
-    elif history == "duplicate":
-        _write(root / "copy.md", "---\ntype: Note\nid: original\n---\n")
-    elif history == "deleted":
-        # Reusing the last known destination must not link to a different ID.
-        _write(root / "archive/target.md", "---\ntype: Note\nid: different\n---\n")
-    scan_bundle(cached_move)
+    assert _resolve_move(cached_move, old) is None
 
-    assert _resolve_move(cached_move, old_id) == expected
+
+def test_stable_move_requires_unique_live_owner(cached_move: BundleConfig) -> None:
+    scan_bundle(cached_move)
+    _write(cached_move.bundle_root / "copy.md", "---\ntype: Note\nid: original\n---\n")
+    scan_bundle(cached_move)
+    assert _resolve_move(cached_move, "hit") is None
 
 
 @pytest.mark.parametrize(

@@ -1071,6 +1071,7 @@ def _as_v2(stable_bundle: BundleConfig) -> Path:
     scan_bundle(stable_bundle)
     path = cache_db_path(stable_bundle)
     with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE ambiguous_paths")
         conn.execute("DROP TABLE stable_id_paths")
         conn.execute("PRAGMA user_version = 2")
         conn.execute("UPDATE concepts SET pagerank = 0.5")

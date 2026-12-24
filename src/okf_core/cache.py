@@ -47,6 +47,10 @@ class StableIdMoveResolver:
                     FROM stable_id_paths
                     WHERE field = :field AND path IN (:old_path, :alternate)
                     HAVING COUNT(DISTINCT stable_id) = 1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM ambiguous_paths
+                           WHERE field = :field AND path IN (:old_path, :alternate)
+                       )
                        AND (MAX(path = :old_path) OR EXISTS (
                            SELECT 1 FROM links
                            WHERE source_concept_id = :source AND target = :href
@@ -272,6 +276,17 @@ class SqliteCachePlugin:
                         conn.executemany(
                             "DELETE FROM concepts WHERE concept_id = ?",
                             [(obs_id,) for obs_id in obsolete_ids],
+                        )
+                    if self.bundle.stable_id_field is not None and manifest.problems:
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO ambiguous_paths (field, path)
+                            SELECT ?, path FROM concepts
+                            WHERE stable_id IS NULL OR stable_id IN (
+                                SELECT stable_id FROM concepts GROUP BY stable_id HAVING COUNT(*) > 1
+                            )
+                            """,
+                            (self.bundle.stable_id_field,),
                         )
         finally:
             # Always drop buffers and close the phase connection, even if the
