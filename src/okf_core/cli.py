@@ -56,7 +56,7 @@ from okf_core import (
 from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_append, plan_log_append
 from okf_core.moves import move_concept, plan_move_concept
-from okf_core.orientation import ORIENTATION_GUIDE
+from okf_core.orientation import ORIENTATION_GUIDE, PLUGIN_NOTICE
 from okf_core.patching import (
     plan_source_upsert,
     plan_stamp_generated,
@@ -274,7 +274,7 @@ class _OkfGroup(click.Group):
             ctx.exit(2)
 
 
-@click.group(cls=_OkfGroup)
+@click.group(cls=_OkfGroup, epilog=PLUGIN_NOTICE)
 @click.version_option(version=__version__)
 def cli() -> None:
     """okf-core command-line tools for Open Knowledge Format bundles.
@@ -1906,7 +1906,7 @@ def stamp_stale_after_cmd(
         )
 
 
-@cli.command("graph-repair")
+@cli.command("graph-repair", epilog=PLUGIN_NOTICE)
 @click.option(
     "--config",
     "config_path",
@@ -2185,6 +2185,8 @@ def _source_listing(bundle: BundleConfig) -> dict[str, str | None] | None:
 def orient_cmd() -> None:
     """Show essential onboarding guidance and discovery pointers."""
     click.echo(ORIENTATION_GUIDE)
+    if PLUGIN_NOTICE:
+        click.echo(PLUGIN_NOTICE)
 
 
 @cli.command("serve")

@@ -3,6 +3,15 @@
 Keep the guide local. Only an explicit ``okf pull`` fetches a configured source.
 """
 
+from importlib.metadata import entry_points
+
+PLUGIN_NOTICE = (
+    "Installed okf plugins can run Python code. Set OKF_DISABLE_PLUGINS=1 "
+    "to skip installed and configured plugins and keep only built-ins."
+    if entry_points(group="okf")
+    else ""
+)
+
 ORIENTATION_GUIDE = """# OKF Bundle Agent & Developer Orientation
 
 Welcome! This guide provides the core information needed for developers and automated agents to quickly onboard and integrate with an Open Knowledge Format (OKF) bundle.

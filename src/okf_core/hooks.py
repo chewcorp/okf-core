@@ -39,9 +39,11 @@ Plugin authors implementing ``@hookimpl`` methods must use the exact names above
 
 from __future__ import annotations
 
+import os
 import pkgutil
 import sqlite3
 from collections.abc import Sequence
+from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -194,7 +196,7 @@ class OkfSpec:
         """Invoked to ask whether a broken link's former target concept moved.
 
         With a usable cache and an explicit bundle stable_id_field, the
-        built-in history resolver runs before configured plugins. If a
+        built-in history resolver runs before external plugins. If a
         registered plugin returns a Path, graph repair treats it as the
         concept's new on-disk location and rewrites the broken link's href
         to point there. Returning None (the default when no plugin is
@@ -219,14 +221,61 @@ class OkfPluginManager(pluggy.PluginManager):
         self.stable_id_move_resolver: StableIdMoveResolver | None = None
 
 
+def _installed_target(entry: EntryPoint) -> object:
+    # Isolate Pluggy's registration by name so classes can be instantiated
+    # and aliases deduplicated before they reach the bundle manager.
+    loader = pluggy.PluginManager("okf")
+    loader.load_setuptools_entrypoints("okf", name=entry.name)
+    return loader.get_plugin(entry.name)
+
+
+def _load_plugins(pm: OkfPluginManager, configured: tuple[str, ...]) -> None:
+    installed: list[object] = []
+    for entry in entry_points(group="okf"):
+        _load_plugin(pm, entry, installed)
+    for name in configured:
+        _load_plugin(pm, name, installed)
+
+
+def _load_plugin(
+    pm: OkfPluginManager, entry: EntryPoint | str, installed: list[object]
+) -> None:
+    name = entry if isinstance(entry, str) else entry.name
+    try:
+        if isinstance(entry, str):
+            target = pkgutil.resolve_name(entry)
+        else:
+            package = entry.dist.name if entry.dist else entry.value
+            name = f"{package} ({entry.name})"
+            target = _installed_target(entry)
+        if any(target is other for other in installed):
+            return
+        _register_plugin(pm, target, name)
+        if isinstance(entry, EntryPoint):
+            installed.append(target)
+    except Exception as exc:
+        reason = " ".join(str(exc).splitlines())
+        raise ConfigError(f"Cannot load plugin {name!r}: {reason}") from exc
+
+
+def _register_plugin(pm: OkfPluginManager, target: object, name: str) -> None:
+    plugin = target() if isinstance(target, type) else target
+    pm.register(plugin, name=name)
+    pm.check_pending()
+    if not pm.get_hookcallers(plugin):
+        raise ValueError("no OKF hook implementations")
+
+
 def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     """Initialize and return a plugin manager for the given bundle config.
 
-    Load trusted Python modules or zero-argument plugin classes listed in
-    ``bundle.plugins``. A failed load or registration raises ``ConfigError``.
+    Load installed ``okf`` entry points and trusted modules or zero-argument
+    classes in ``bundle.plugins`` once per shared target. Set
+    ``OKF_DISABLE_PLUGINS=1`` to skip both sources. A failed load or
+    registration raises ``ConfigError``.
 
     With a usable cache and ``bundle.stable_id_field`` set, register the
-    stable ID history resolver ahead of configured move resolvers. A
+    stable ID history resolver ahead of external move resolvers. A
     bundle-root ``log.md`` supplies a last-resort move resolver. Its contents
     are loaded only if earlier resolvers defer.
 
@@ -239,18 +288,8 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     """
     pm = OkfPluginManager("okf")
     pm.add_hookspecs(OkfSpec)
-    for entry in bundle.plugins:
-        try:
-            plugin = pkgutil.resolve_name(entry)
-            if isinstance(plugin, type):
-                plugin = plugin()
-            pm.register(plugin, name=entry)
-            pm.check_pending()
-            if not pm.get_hookcallers(plugin):
-                raise ValueError("no OKF hook implementations")
-        except Exception as exc:
-            reason = " ".join(str(exc).splitlines())
-            raise ConfigError(f"Cannot load plugin {entry!r}: {reason}") from exc
+    if os.environ.get("OKF_DISABLE_PLUGINS") != "1":
+        _load_plugins(pm, bundle.plugins)
 
     if bundle.okf_cache_dir is not None:
         db, problems = _open_cache_for_hooks(bundle)

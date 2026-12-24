@@ -650,3 +650,39 @@ def test_log_move_two_notes_take_the_same_route(tmp_path: Path) -> None:
 
     repair_graph(bundle)
     assert source.read_text() == "[X](e.md)\n"
+
+
+@pytest.mark.parametrize("priority", ["tryfirst", "trylast"])
+@pytest.mark.parametrize("case", ["history", "plugin", "log", "disabled"])
+def test_installed_resolver_order(
+    cached_move: BundleConfig, monkeypatch: pytest.MonkeyPatch, priority: str, case: str
+) -> None:
+    root = cached_move.bundle_root
+    site = root.parent
+    info = site / "resolver-1.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: resolver\nVersion: 1\n")
+    (info / "entry_points.txt").write_text(f"[okf]\nmove = resolver_{priority}\n")
+    (site / f"resolver_{priority}.py").write_text(f"""
+from pathlib import Path
+from okf_core.hooks import hookimpl
+
+@hookimpl({priority}=True)
+def okf_fetch_moved_concept_path(dead_concept_id):
+    if dead_concept_id == "hit":
+        return Path("plugin.md")
+""")
+    monkeypatch.syspath_prepend(site)
+    monkeypatch.setenv("OKF_DISABLE_PLUGINS", "1" if case == "disabled" else "0")
+    scan_bundle(cached_move)
+    bundle = (
+        cached_move
+        if case == "history"
+        else cached_move.model_copy(update={"stable_id_field": None})
+    )
+    old = "miss" if case == "log" else "hit"
+    fallback = root / "fallback.md"
+    _write(fallback, "fallback")
+    log_concept_move(bundle, old, fallback)
+    expected = {"history": Path("archive/target.md"), "plugin": Path("plugin.md")}
+    assert _resolve_move(bundle, old) == expected.get(case, fallback)
