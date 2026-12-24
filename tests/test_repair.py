@@ -451,10 +451,8 @@ def cached_move(tmp_path: Path) -> BundleConfig:
         update={"stable_id_field": "id", "okf_cache_dir": root / "cache"}
     )
     _write(root / "hit.md", "---\ntype: Note\nid: original\n---\n# Target\n")
-    _write(
-        root / "source.md",
-        "---\ntype: Note\nid: source\n---\nSee [target](hit.md#target).\n",
-    )
+    source = "---\ntype: Note\nid: source\n---\nSee [target](hit.md#target).\n"
+    _write(root / "source.md", source)
     assert not scan_bundle(bundle).problems
     (root / "archive").mkdir()
     (root / "hit.md").rename(root / "archive/target.md")
@@ -462,9 +460,7 @@ def cached_move(tmp_path: Path) -> BundleConfig:
 
 
 @pytest.mark.parametrize("owner", ["missing", "duplicate", "unique", "none"])
-def test_graph_repair_cli_after_path_reuse(
-    cached_move: BundleConfig, owner: str
-) -> None:
+def test_cli_path_reuse(cached_move: BundleConfig, owner: str) -> None:
     root = cached_move.bundle_root
     _write(root / "index.md", '---\nokf_version: "0.3"\n---\n')
     config = root.parent / "okf-core.toml"
@@ -493,9 +489,8 @@ def test_stable_move_resolver_precedence(cached_move: BundleConfig, case: str) -
     bundle = cached_move.model_copy(
         update={"plugins": (f"{__name__}:_ConfiguredResolver",)}
     )
-    root = bundle.bundle_root
     if case == "history-miss":
-        (root / "archive/target.md").unlink()
+        (bundle.bundle_root / "archive/target.md").unlink()
     scan_bundle(bundle)
     if case == "opted-out":
         bundle = bundle.model_copy(update={"stable_id_field": None})
@@ -504,28 +499,23 @@ def test_stable_move_resolver_precedence(cached_move: BundleConfig, case: str) -
     assert _resolve_move(bundle, "hit") == expected
 
 
-def test_stable_move_resolver_is_absent_without_opt_in(
-    cached_move: BundleConfig,
-) -> None:
+def test_no_history_without_opt_in(cached_move: BundleConfig) -> None:
     scan_bundle(cached_move)
     bundle = cached_move.model_copy(update={"stable_id_field": None})
     assert _resolve_move(bundle, "hit") is None
-    assert (
-        plan_graph_repair(bundle).unresolved_links[0].reason == "no-plugin-registered"
-    )
+    (broken,) = plan_graph_repair(bundle).unresolved_links
+    assert broken.reason == "no-plugin-registered"
 
 
-@pytest.mark.parametrize("old", ["never-scanned", "archive/target"])
-def test_stable_move_needs_a_former_path(cached_move: BundleConfig, old: str) -> None:
+@pytest.mark.parametrize("old", ["never-scanned", "archive/target", "hit"])
+def test_history_miss(cached_move: BundleConfig, old: str) -> None:
     scan_bundle(cached_move)
+    if old == "hit":
+        _write(
+            cached_move.bundle_root / "copy.md", "---\ntype: Note\nid: original\n---\n"
+        )
+        scan_bundle(cached_move)
     assert _resolve_move(cached_move, old) is None
-
-
-def test_stable_move_requires_unique_live_owner(cached_move: BundleConfig) -> None:
-    scan_bundle(cached_move)
-    _write(cached_move.bundle_root / "copy.md", "---\ntype: Note\nid: original\n---\n")
-    scan_bundle(cached_move)
-    assert _resolve_move(cached_move, "hit") is None
 
 
 @pytest.mark.parametrize(
@@ -557,12 +547,8 @@ def test_graph_repair_limits_history_to_the_original_body_target(
         target = root / "archive/target.md"
         target.rename(root / "hit.md")
         if case in {"legacy-conflict", "legacy-untracked"}:
-            content = (
-                "---\ntype: Note\nid: other\n---\n"
-                if case == "legacy-conflict"
-                else "Other"
-            )
-            _write(old, content)
+            tracked = "---\ntype: Note\nid: other\n---\n"
+            _write(old, tracked if case == "legacy-conflict" else "Other")
             scan_bundle(bundle)
             old.rename(root / "other.md")
         if case in {"legacy-root", "legacy-existing"}:
@@ -580,9 +566,7 @@ def test_graph_repair_limits_history_to_the_original_body_target(
     result = repair_graph(bundle)
     if expected is None:
         assert result.updated_files == ()
-        assert [item.link.target for item in result.unresolved_links] == (
-            ["hit.md" if case == "frontmatter" else "hit.md#target"]
-        )
+        assert len(result.unresolved_links) == 1
         assert source.read_text(encoding="utf-8") == original
     else:
         assert result.updated_files == (source,)

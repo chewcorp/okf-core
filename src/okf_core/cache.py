@@ -204,8 +204,7 @@ class SqliteCachePlugin:
         self, conn: sqlite3.Connection, manifest: BundleManifest
     ) -> list[tuple[str, str]]:
         """Include cache hits after migration and leave conflicting IDs alone."""
-        field = self.bundle.stable_id_field
-        if field is None:
+        if self.bundle.stable_id_field is None:
             return []
         conflicts = {
             p.path for p in manifest.problems if p.kind == "stable-id-conflict"
@@ -213,7 +212,7 @@ class SqliteCachePlugin:
         known = dict(
             conn.execute(
                 "SELECT stable_id, path FROM stable_id_paths WHERE field = ? AND is_last_known = 1",
-                (field,),
+                (self.bundle.stable_id_field,),
             )
         )
         changes = []
@@ -224,6 +223,22 @@ class SqliteCachePlugin:
             if known.get(entry.stable_id) != path:
                 changes.append((entry.stable_id, path))
         return changes
+
+    def _new_ambiguities(
+        self, conn: sqlite3.Connection, manifest: BundleManifest
+    ) -> set[str]:
+        field = self.bundle.stable_id_field
+        if field is None or not manifest.problems:
+            return set()
+        root = self.bundle.bundle_root.resolve()
+        paths = {
+            problem.path.relative_to(root).as_posix()
+            for problem in manifest.problems
+            if problem.kind in {"stable-id-missing", "stable-id-conflict"}
+        }
+        sql = "SELECT path FROM ambiguous_paths WHERE field = ?"
+        known = conn.execute(sql, (field,))
+        return paths.difference(path for (path,) in known)
 
     def _record_stable_paths(
         self, conn: sqlite3.Connection, changes: list[tuple[str, str]]
@@ -238,10 +253,7 @@ class SqliteCachePlugin:
             VALUES (?, ?, ?, 1)
             ON CONFLICT(field, stable_id, path) DO UPDATE SET is_last_known = 1
             """,
-            (
-                (self.bundle.stable_id_field, stable_id, path)
-                for stable_id, path in changes
-            ),
+            ((self.bundle.stable_id_field, uid, path) for uid, path in changes),
         )
 
     @hookimpl
@@ -263,10 +275,11 @@ class SqliteCachePlugin:
             }
             obsolete_ids = cached_ids - active_ids
             changed_paths = self._changed_stable_paths(self._conn, manifest)
+            ambiguous = self._new_ambiguities(self._conn, manifest)
 
             # Flush every buffered write plus the obsolete-row pruning in one
             # short transaction. Nothing to flush (warm cache) skips the lock.
-            if self._concept_ops or obsolete_ids or changed_paths:
+            if self._concept_ops or obsolete_ids or changed_paths or ambiguous:
                 with _write_transaction(self._conn) as conn:
                     for kind, params in self._concept_ops.values():
                         self._apply_concept_op(conn, kind, params)
@@ -277,16 +290,10 @@ class SqliteCachePlugin:
                             "DELETE FROM concepts WHERE concept_id = ?",
                             [(obs_id,) for obs_id in obsolete_ids],
                         )
-                    if self.bundle.stable_id_field is not None and manifest.problems:
-                        conn.execute(
-                            """
-                            INSERT OR IGNORE INTO ambiguous_paths (field, path)
-                            SELECT ?, path FROM concepts
-                            WHERE stable_id IS NULL OR stable_id IN (
-                                SELECT stable_id FROM concepts GROUP BY stable_id HAVING COUNT(*) > 1
-                            )
-                            """,
-                            (self.bundle.stable_id_field,),
+                    if ambiguous:
+                        conn.executemany(
+                            "INSERT OR IGNORE INTO ambiguous_paths (field, path) VALUES (?, ?)",
+                            ((self.bundle.stable_id_field, path) for path in ambiguous),
                         )
         finally:
             # Always drop buffers and close the phase connection, even if the

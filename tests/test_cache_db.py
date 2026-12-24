@@ -27,6 +27,7 @@ from okf_core import (
     migrate_cache,
     open_cache,
     plan_cache_migration,
+    repair_graph,
     scan_bundle,
     search_concepts,
 )
@@ -1109,19 +1110,29 @@ def test_v2_migration_requires_opt_in(stable_bundle: BundleConfig) -> None:
     assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
 
 
-def test_v3_migration_keeps_unscoped_paths_out_of_repair(
-    stable_bundle: BundleConfig,
+@pytest.mark.parametrize("uid", [None, "y"], ids=["missing", "duplicate"])
+def test_warm_scan_after_migration_retains_ambiguity(
+    stable_bundle: BundleConfig, uid: str | None
 ) -> None:
+    root = stable_bundle.bundle_root
+    _write_concept(root / "a.md", "First", uid=uid)
+    _write_concept(root / "source.md", "Source", "[First](a.md)", uid="source")
     path = _as_v2(stable_bundle)
     with sqlite3.connect(path) as conn:
         cache_db._migrate_2_to_3(conn)
         conn.execute("PRAGMA user_version = 3")
-        conn.execute("INSERT INTO stable_id_paths VALUES ('x', 'former.md', 0)")
+        conn.execute("INSERT INTO stable_id_paths VALUES ('other', 'former.md', 0)")
     assert migrate_cache(stable_bundle).applied_versions == (4,)
+    scan_bundle(stable_bundle)
     with sqlite3.connect(path) as conn:
-        assert conn.execute(
-            "SELECT field FROM stable_id_paths WHERE path = 'former.md'"
-        ).fetchone() == ("",)
+        conn.execute("BEGIN IMMEDIATE")
+        assert scan_bundle(stable_bundle).problems
+    (root / "a.md").rename(root / "first.md")
+    _write_concept(root / "a.md", "Other", uid="other")
+    scan_bundle(stable_bundle)
+    (root / "a.md").rename(root / "other.md")
+    result = repair_graph(stable_bundle)
+    assert not result.updated_files and len(result.unresolved_links) == 1
     resolver = get_hook_manager(stable_bundle).hook.okf_fetch_moved_concept_path
     assert resolver(dead_concept_id="former", bundle=stable_bundle) is None
 
