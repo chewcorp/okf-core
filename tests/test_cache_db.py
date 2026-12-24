@@ -34,7 +34,7 @@ from okf_core.cache import SqliteCachePlugin
 from okf_core.cache_db import CURRENT_SCHEMA_VERSION, cache_db_path
 from okf_core.hooks import get_hook_manager
 
-MIGRATE_SENTENCE = "cache schema version 0 requires migration to 2; run okf migrate-db"
+MIGRATE_SENTENCE = "cache schema version 0 requires migration to 3; run okf migrate-db"
 
 
 def _bundle(tmp_path: Path, cache_dir: Path | None) -> BundleConfig:
@@ -49,10 +49,13 @@ def _bundle(tmp_path: Path, cache_dir: Path | None) -> BundleConfig:
     )
 
 
-def _write_concept(path: Path, title: str, body: str = "Body\n") -> None:
+def _write_concept(
+    path: Path, title: str, body: str = "Body\n", *, uid: str | None = None
+) -> None:
+    extra = f"uid: {uid}\n" if uid is not None else ""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f"---\ntype: concept\ntitle: {title}\n---\n{body}", encoding="utf-8"
+        f"---\ntype: concept\ntitle: {title}\n{extra}---\n{body}", encoding="utf-8"
     )
 
 
@@ -174,7 +177,7 @@ def _journal_mode(path: Path) -> str:
 
 def _assert_current_shape(path: Path) -> None:
     assert _user_version(path) == CURRENT_SCHEMA_VERSION
-    assert {"concepts", "links"} <= _tables(path)
+    assert {"concepts", "links", "stable_id_paths"} <= _tables(path)
     assert "concept_fts" not in _tables(path)
     assert "ctime_ns" in _columns(path, "concepts")
     assert "title" in _columns(path, "links")
@@ -623,7 +626,7 @@ def test_migrate_cache_upgrades_legacy_file_and_keeps_rows(tmp_path: Path) -> No
 
     assert result.changed is True
     assert result.initialized is False
-    assert result.applied_versions == (1, 2)
+    assert result.applied_versions == (1, 2, 3)
     assert result.status.state is CacheSchemaState.OUTDATED
     _assert_current_shape(path)
     with sqlite3.connect(path) as conn:
@@ -646,7 +649,7 @@ def test_migrate_cache_invalidates_v1_resolved_links(tmp_path: Path) -> None:
 
     result = migrate_cache(bundle)
 
-    assert result.applied_versions == (2,)
+    assert result.applied_versions == (2, 3)
     _assert_current_shape(path)
     with sqlite3.connect(path) as conn:
         assert conn.execute(
@@ -660,7 +663,7 @@ def test_migrate_cache_upgrades_fts_only_file_and_keeps_fts(tmp_path: Path) -> N
 
     result = migrate_cache(bundle)
 
-    assert result.applied_versions == (1, 2)
+    assert result.applied_versions == (1, 2, 3)
     assert _user_version(path) == CURRENT_SCHEMA_VERSION
     assert {"concepts", "links", "concept_fts"} <= _tables(path)
     assert {"idx_links_source", "idx_concepts_path"} <= _indexes(path)
@@ -747,7 +750,7 @@ def test_migrate_cache_rollback_leaves_legacy_file_openable_by_migrate_again(
         conn.execute("DROP VIEW concepts;")
     result = migrate_cache(bundle)
 
-    assert result.applied_versions == (1, 2)
+    assert result.applied_versions == (1, 2, 3)
     _assert_current_shape(path)
 
 
@@ -986,3 +989,107 @@ def test_search_works_after_migrating_fts_only_file(tmp_path: Path) -> None:
 
     assert [result.concept_id for result in results.results] == ["alpha"]
     assert results.problems == ()
+
+
+@pytest.fixture
+def stable_bundle(tmp_path: Path) -> BundleConfig:
+    bundle = _bundle(tmp_path, tmp_path / "cache").model_copy(
+        update={"stable_id_field": "uid"}
+    )
+    _write_concept(bundle.bundle_root / "a.md", "Alpha", uid="x")
+    _write_concept(bundle.bundle_root / "b.md", "Beta", uid="y")
+    return bundle
+
+
+def _stable_paths(bundle: BundleConfig) -> list[tuple[str, str, int]]:
+    with sqlite3.connect(cache_db_path(bundle)) as conn:
+        return conn.execute(
+            "SELECT stable_id, path, is_last_known FROM stable_id_paths ORDER BY stable_id, path"
+        ).fetchall()
+
+
+@pytest.mark.parametrize("prune_first", [False, True])
+def test_stable_paths_survive_moves_and_pruning(
+    stable_bundle: BundleConfig, prune_first: bool, tmp_path: Path
+) -> None:
+    root = stable_bundle.bundle_root
+    scan_bundle(stable_bundle)
+    original = [("x", "a.md", 1), ("y", "b.md", 1)]
+    assert _stable_paths(stable_bundle) == original
+
+    away = (root / "a.md").rename(tmp_path / "away.md")
+    if prune_first:
+        scan_bundle(stable_bundle)
+        with sqlite3.connect(cache_db_path(stable_bundle)) as conn:
+            assert conn.execute("SELECT path FROM concepts").fetchall() == [("b.md",)]
+        assert _stable_paths(stable_bundle) == original
+
+    (root / "sub").mkdir()
+    moved = away.rename(root / "sub/new.md")
+    scan_bundle(stable_bundle)
+    assert _stable_paths(stable_bundle) == [
+        ("x", "a.md", 0),
+        ("x", "sub/new.md", 1),
+        ("y", "b.md", 1),
+    ]
+    moved.rename(root / "a.md")
+    scan_bundle(stable_bundle)
+    assert _stable_paths(stable_bundle) == [
+        ("x", "a.md", 1),
+        ("x", "sub/new.md", 0),
+        ("y", "b.md", 1),
+    ]
+
+
+def test_stable_paths_require_bundle_opt_in(stable_bundle: BundleConfig) -> None:
+    plain = stable_bundle.model_copy(update={"stable_id_field": None})
+    scan_bundle(plain)
+    assert _stable_paths(plain) == []
+    scan_bundle(stable_bundle)
+    (plain.bundle_root / "a.md").rename(plain.bundle_root / "other.md")
+    scan_bundle(plain)
+    assert _stable_paths(plain) == [("x", "a.md", 1), ("y", "b.md", 1)]
+
+
+def test_missing_and_conflicting_ids_do_not_replace_known_paths(
+    stable_bundle: BundleConfig,
+) -> None:
+    root = stable_bundle.bundle_root
+    scan_bundle(stable_bundle)
+    (root / "a.md").rename(root / "other.md")
+    _write_concept(root / "c.md", "Duplicate", uid="x")
+    _write_concept(root / "d.md", "Missing")
+    manifest = scan_bundle(stable_bundle)
+    assert {p.kind for p in manifest.problems} == {
+        "stable-id-conflict",
+        "stable-id-missing",
+    }
+    assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
+
+
+def test_v2_migration_records_paths_on_first_warm_scan(
+    stable_bundle: BundleConfig,
+) -> None:
+    scan_bundle(stable_bundle)
+    path = cache_db_path(stable_bundle)
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE stable_id_paths")
+        conn.execute("PRAGMA user_version = 2")
+        conn.execute("UPDATE concepts SET pagerank = 0.5")
+
+    (problem,) = scan_bundle(stable_bundle).cache_problems
+    assert (
+        problem.message
+        == "cache schema version 2 requires migration to 3; run okf migrate-db"
+    )
+    assert _user_version(path) == 2
+    assert "stable_id_paths" not in _tables(path)
+    assert migrate_cache(stable_bundle).applied_versions == (3,)
+    assert _stable_paths(stable_bundle) == []
+    scan_bundle(stable_bundle)
+    assert _stable_paths(stable_bundle) == [("x", "a.md", 1), ("y", "b.md", 1)]
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT pagerank FROM concepts").fetchall() == [
+            (0.5,),
+            (0.5,),
+        ]

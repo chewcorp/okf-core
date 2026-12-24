@@ -308,6 +308,9 @@ def cli() -> None:
 def scan(config_path: str | None, bundle_name: str, quiet: bool) -> None:
     """Scan a bundle and emit a JSON manifest.
 
+    With okf_cache_dir and stable_id_field set, scans retain paths for
+    stable IDs in the cache even after a concept moves or disappears.
+
     ``cache_problems`` in the output reports a configured SQLite cache that was
     skipped (for example one that needs ``okf migrate-db``); the scan still
     reads every document from disk, so this never affects the exit code.
@@ -2011,7 +2014,9 @@ def migrate_db_cmd(
     applies each pending version step inside one write transaction and
     stamps PRAGMA user_version; a missing or empty file is created at the
     current version, and a file already at the current version is left
-    untouched. The next graph build refreshes links cached before Markdown
+    untouched. Schema version 3 adds path history for bundles that set
+    stable_id_field. The next scan starts recording paths.
+    The next graph build refreshes links cached before Markdown
     link titles were stored. Exit 0 in every one of those cases, 2 when the
     bundle has no okf_cache_dir, and 1 when the migration fails or the file
     was written by a newer okf-core than this one.

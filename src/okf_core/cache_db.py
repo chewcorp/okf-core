@@ -74,9 +74,26 @@ def _migrate_1_to_2(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE concepts SET links_resolved = 0 WHERE links_resolved = 1;")
 
 
+def _migrate_2_to_3(conn: sqlite3.Connection) -> None:
+    """Keep observed paths independent of concepts so pruning cannot erase them."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS stable_id_paths (
+            stable_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            is_last_known INTEGER NOT NULL CHECK (is_last_known IN (0, 1)),
+            PRIMARY KEY (stable_id, path)
+        );
+        """)
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_stable_id_last_known
+        ON stable_id_paths(stable_id) WHERE is_last_known = 1;
+        """)
+
+
 MIGRATIONS: Final[tuple[Callable[[sqlite3.Connection], None], ...]] = (
     _migrate_0_to_1,
     _migrate_1_to_2,
+    _migrate_2_to_3,
 )
 
 CURRENT_SCHEMA_VERSION: Final[int] = len(MIGRATIONS)

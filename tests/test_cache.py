@@ -1030,7 +1030,10 @@ def test_cached_replay_keeps_a_link_outside_the_bundle(tmp_path: Path) -> None:
     assert again.broken_links[0].target_concept_id is None
 
 
-def test_warm_access_does_not_require_write_lock(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stable_id_field", [None, "title"])
+def test_warm_access_does_not_require_write_lock(
+    tmp_path: Path, stable_id_field: str | None
+) -> None:
     """A warm scan + graph build must not need the SQLite write lock.
 
     Regression guard for the locking reports: previously a scan held
@@ -1055,6 +1058,7 @@ def test_warm_access_does_not_require_write_lock(tmp_path: Path) -> None:
         reserved_filenames=("index.md", "log.md"),
         concept_path_strategy="relative-path",
         okf_cache_dir=cache_dir,
+        stable_id_field=stable_id_field,
     )
 
     # Warm the cache so a second pass has nothing to write.
