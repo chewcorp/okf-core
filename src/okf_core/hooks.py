@@ -221,6 +221,11 @@ class OkfPluginManager(pluggy.PluginManager):
         self.stable_id_move_resolver: StableIdMoveResolver | None = None
 
 
+def plugins_enabled() -> bool:
+    """Return whether external plugins are enabled for this process."""
+    return os.environ.get("OKF_DISABLE_PLUGINS") != "1"
+
+
 def _installed_target(entry: EntryPoint) -> object:
     # Isolate Pluggy's registration by name so classes can be instantiated
     # and aliases deduplicated before they reach the bundle manager.
@@ -288,7 +293,7 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     """
     pm = OkfPluginManager("okf")
     pm.add_hookspecs(OkfSpec)
-    if os.environ.get("OKF_DISABLE_PLUGINS") != "1":
+    if plugins_enabled():
         _load_plugins(pm, bundle.plugins)
 
     if bundle.okf_cache_dir is not None:

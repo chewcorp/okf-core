@@ -107,3 +107,26 @@ def test_disabled_skips_configured_import(
     config.write_text('[bundles.default]\nplugins = ["missing_okf_plugin"]\n')
     result = CliRunner().invoke(cli, ["scan", "--config", str(config)])
     assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    "args", [["--help"], ["scan", "--help"], ["graph-repair", "--help"], ["orient"]]
+)
+def test_plugin_notice_follows_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    runner = CliRunner()
+    monkeypatch.delenv("OKF_DISABLE_PLUGINS", raising=False)
+    baseline = runner.invoke(cli, args)
+    assert baseline.exit_code == 0
+    info = tmp_path / "notice-1.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: notice\nVersion: 1\n")
+    (info / "entry_points.txt").write_text("[okf]\nnotice = missing_probe\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    enabled = runner.invoke(cli, args)
+    assert enabled.exit_code == 0
+    assert "OKF_DISABLE_PLUGINS=1" in enabled.output
+    disabled = runner.invoke(cli, args, env={"OKF_DISABLE_PLUGINS": "1"})
+    assert disabled.exit_code == 0
+    assert disabled.output == baseline.output

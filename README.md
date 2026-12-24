@@ -136,6 +136,8 @@ the `okf` entry-point group even when the bundle omits `plugins` or sets
 it to `[]`. To run with built-ins only, set `OKF_DISABLE_PLUGINS=1` before
 starting the process. This skips both installed and configured plugins,
 including their imports. The cache and built-in move resolvers still work.
+When installed plugins are present and enabled, command help and `okf orient`
+show a reminder about the switch without importing those plugins.
 
 For example, a package can declare this in `pyproject.toml`:
 

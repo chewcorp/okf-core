@@ -56,7 +56,7 @@ from okf_core import (
 from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_append, plan_log_append
 from okf_core.moves import move_concept, plan_move_concept
-from okf_core.orientation import ORIENTATION_GUIDE, PLUGIN_NOTICE
+from okf_core.orientation import ORIENTATION_GUIDE, plugin_notice
 from okf_core.patching import (
     plan_source_upsert,
     plan_stamp_generated,
@@ -263,8 +263,21 @@ def _echo_index_result(
         )
 
 
-class _OkfGroup(click.Group):
+class _OkfCommand(click.Command):
+    """Show the installed-plugin warning on demand, including subcommand help."""
+
+    def format_epilog(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        super().format_epilog(ctx, formatter)
+        if notice := plugin_notice():
+            formatter.write_paragraph()
+            with formatter.indentation():
+                formatter.write_text(notice)
+
+
+class _OkfGroup(click.Group, _OkfCommand):
     """Report configuration failures during loading or later hook setup."""
+
+    command_class = _OkfCommand
 
     def invoke(self, ctx: click.Context) -> Any:
         try:
@@ -274,7 +287,7 @@ class _OkfGroup(click.Group):
             ctx.exit(2)
 
 
-@click.group(cls=_OkfGroup, epilog=PLUGIN_NOTICE)
+@click.group(cls=_OkfGroup)
 @click.version_option(version=__version__)
 def cli() -> None:
     """okf-core command-line tools for Open Knowledge Format bundles.
@@ -1906,7 +1919,7 @@ def stamp_stale_after_cmd(
         )
 
 
-@cli.command("graph-repair", epilog=PLUGIN_NOTICE)
+@cli.command("graph-repair")
 @click.option(
     "--config",
     "config_path",
@@ -2185,8 +2198,8 @@ def _source_listing(bundle: BundleConfig) -> dict[str, str | None] | None:
 def orient_cmd() -> None:
     """Show essential onboarding guidance and discovery pointers."""
     click.echo(ORIENTATION_GUIDE)
-    if PLUGIN_NOTICE:
-        click.echo(PLUGIN_NOTICE)
+    if notice := plugin_notice():
+        click.echo(notice)
 
 
 @cli.command("serve")

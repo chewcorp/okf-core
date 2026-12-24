@@ -5,12 +5,18 @@ Keep the guide local. Only an explicit ``okf pull`` fetches a configured source.
 
 from importlib.metadata import entry_points
 
-PLUGIN_NOTICE = (
-    "Installed okf plugins can run Python code. Set OKF_DISABLE_PLUGINS=1 "
-    "to skip installed and configured plugins and keep only built-ins."
-    if entry_points(group="okf")
-    else ""
-)
+from okf_core.hooks import plugins_enabled
+
+
+def plugin_notice() -> str:
+    """Check for installed plugins only when rendering user guidance."""
+    if not plugins_enabled() or not entry_points(group="okf"):
+        return ""
+    return (
+        "Installed okf plugins can run Python code. Set OKF_DISABLE_PLUGINS=1 "
+        "to skip installed and configured plugins and keep only built-ins."
+    )
+
 
 ORIENTATION_GUIDE = """# OKF Bundle Agent & Developer Orientation
 
