@@ -150,7 +150,7 @@ answer. Changing or removing a plugin does not invalidate existing rows.
 
 ### Bundle source
 
-A bundle may record where its contents come from with a `[bundles.<name>.source]` table. The table is bundle-level only: the same keys under `[defaults]` are rejected. Loading the table does not contact the network, fetch the upstream, or pin a commit. Pulling, and exact pinning via a lock file, come later. `ref` is not a pin.
+A bundle may record where its contents come from with a `[bundles.<name>.source]` table. The table is bundle-level only: the same keys under `[defaults]` are rejected. Loading the table does not contact the network, fetch the upstream, or pin a commit. Only `okf pull` contacts the upstream. A branch or tag can move, so the lock records the exact commit fetched.
 
 ```toml
 [bundles.episodic]
@@ -204,6 +204,28 @@ Output: `{"config_path": "...", "bundles": [...]}`
 Each bundle entry includes `name`, `bundle_root`, `profile`, `okf_version`, and `source`. `source` is `null` when the bundle has no `[bundles.<name>.source]` table. Otherwise it is an object with `url`, `ref`, and `subpath`; `ref` and `subpath` are `null` when omitted (an omitted `ref` means the upstream default branch, which is not resolved until pull time). Bundles are emitted in ascending alphabetical order by name. A human-readable count is written to stderr (`Found N bundle(s)`). Unlike other commands, `list-bundles` accepts only `--config` — it operates at the config file level rather than selecting a single bundle.
 
 Exits `2` on config or usage error.
+
+### `okf pull`
+
+With Git on your path, run this from the project in the [bundle source example](#bundle-source).
+
+```sh
+okf pull --bundle gold
+```
+
+This copies `bundles/gold` from the upstream’s `main` branch into `memory/gold`.
+Relative local Git paths start at the directory containing `okf-core.toml`.
+The copy preserves committed file bytes, without Git checkout conversions.
+The sibling file `memory/gold.okf.lock` records the full commit ID and the selected
+subpath as JSON. Omitting `subpath` copies the whole repository tree. Use a
+dedicated, initially empty or absent bundle root and keep local files and caches
+elsewhere. A new commit or subpath replaces the entire copy, including any local edits.
+
+The command prints JSON with `bundle`, `commit`, `lock` and `changed`. When the
+commit and subpath still match, it reports `changed: false` and leaves the copy
+and lock untouched. It exits `2` for a bundle without a source and `1` if Git or
+installation fails. A failed fetch or checkout leaves the previous pair in place.
+If a rename fails during installation, the command restores the previous tree.
 
 ### `okf scan`
 

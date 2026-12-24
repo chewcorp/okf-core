@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `okf pull --bundle NAME` copies a configured Git source into the bundle root and pins the fetched commit in a sibling lock file. (CCP-1437)
 - Cached scans keep the last known path and earlier paths for each stable ID when the bundle sets `stable_id_field`. Run `okf migrate-db` to upgrade existing caches to schema version 3. (CCP-273)
 - `okf graph-repair` now follows moves recorded in the root `log.md` when other resolvers defer. (CCP-264)
 - Bundle-level `plugins` in `okf-core.toml` can load trusted local Python hooks for scans, graph builds and repairs. (CCP-269)

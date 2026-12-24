@@ -69,6 +69,7 @@ from okf_core.patching import (
     stamp_status,
     stamp_verified,
 )
+from okf_core.pull import PullError, pull_bundle
 from okf_core.repair import plan_graph_repair, repair_graph
 from okf_core.serve import ServeError, create_server, serve_until_stopped
 from okf_core.write_safety import check_bundle_write_safety
@@ -2093,6 +2094,46 @@ def _migrate_db_summary(
         f"{verb} cache for bundle {bundle_name!r} from schema version "
         f"{status.found_version} to {current}"
     )
+
+
+@cli.command()
+@click.option(
+    "--config",
+    "config_path",
+    metavar="PATH",
+    help="Path to okf-core.toml (default: search upward from cwd).",
+)
+@click.option(
+    "--bundle",
+    "bundle_name",
+    default="default",
+    show_default=True,
+    metavar="NAME",
+    help="Named bundle from config.",
+)
+def pull(config_path: str | None, bundle_name: str) -> None:
+    """Fetch a sourced bundle and lock its Git commit.
+
+    Use a dedicated, initially empty bundle root. A new commit or subpath
+    replaces the local copy, including local edits.
+    """
+    cfg, bundle = _load(config_path, bundle_name)
+    try:
+        result = pull_bundle(bundle, project_root=cfg.project_root)
+    except PullError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(
+        json.dumps(
+            {
+                "bundle": bundle.name,
+                "commit": result.commit,
+                "lock": str(result.lock),
+                "changed": result.changed,
+            }
+        )
+    )
+    action = "Pulled" if result.changed else "Unchanged"
+    click.echo(f"{action} bundle {bundle.name!r} at {result.commit}", err=True)
 
 
 @cli.command("list-bundles")
