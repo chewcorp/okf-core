@@ -2117,9 +2117,9 @@ def pull(config_path: str | None, bundle_name: str) -> None:
     Use a dedicated, initially empty bundle root. A new commit or subpath
     replaces the local copy, including local edits.
     """
-    _, bundle = _load(config_path, bundle_name)
+    cfg, bundle = _load(config_path, bundle_name)
     try:
-        result = pull_bundle(bundle)
+        result = pull_bundle(bundle, project_root=cfg.project_root)
     except PullError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(

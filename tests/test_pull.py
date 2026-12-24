@@ -7,8 +7,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner, Result
+from click.testing import Result
 from git_upstream import GitUpstream
+from test_cli import _runner
 
 from okf_core.cli import cli
 
@@ -34,9 +35,7 @@ def _pull(repo: GitUpstream, ref: str = "", subpath: str = "") -> Result:
     if subpath:
         text += f'subpath = "{subpath}"\n'
     config.write_text(text, encoding="utf-8")
-    return CliRunner().invoke(
-        cli, ["pull", "--bundle", "gold", "--config", str(config)]
-    )
+    return _runner().invoke(cli, ["pull", "--bundle", "gold", "--config", str(config)])
 
 
 @pytest.mark.parametrize("ref", ["", "stable", "v1", "commit", "refs/heads/stable"])
@@ -170,7 +169,7 @@ def test_local_bundle_never_invokes_git(
     monkeypatch.setattr(
         subprocess, "run", lambda *args, **kwargs: pytest.fail("ran Git")
     )
-    result = CliRunner().invoke(cli, ["pull", "--config", str(config)])
+    result = _runner().invoke(cli, ["pull", "--config", str(config)])
     assert result.exit_code == 2
     assert "has no source" in result.stderr
     assert list(tmp_path.iterdir()) == [config]
@@ -185,3 +184,56 @@ def test_first_pull_keeps_existing_local_files(upstream: GitUpstream) -> None:
     assert result.exit_code == 1
     assert "empty bundle root" in result.stderr
     assert _snapshot(folder) == before
+
+
+def test_relative_url_uses_project_root_from_subdirectory(
+    upstream: GitUpstream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = upstream.path.parent
+    (project / "okf-core.toml").write_text(
+        '[bundles.gold]\nbundle_root = "gold"\n'
+        '[bundles.gold.source]\nurl = "./upstream.git"\n',
+        encoding="utf-8",
+    )
+    (project / "nested").mkdir()
+    monkeypatch.chdir(project / "nested")
+    result = _runner().invoke(cli, ["pull", "--bundle", "gold"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["commit"] == upstream.resolve("main")
+
+
+@pytest.mark.parametrize("attributes", ["", "*.md text eol=crlf ident\n"])
+def test_copy_matches_raw_blobs_despite_checkout_conversion(
+    upstream: GitUpstream, monkeypatch: pytest.MonkeyPatch, attributes: str
+) -> None:
+    commit = upstream.commit(
+        {".gitattributes": attributes, "note.md": "$Id$\nline\n"}, "LF note"
+    )
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    result = _pull(upstream)
+    assert result.exit_code == 0, result.output
+    blob = subprocess.check_output(
+        ["git", "cat-file", "blob", f"{commit}:note.md"],
+        cwd=upstream.path,
+        env=upstream.env,
+    )
+    assert (upstream.path.parent / "memory/gold/note.md").read_bytes() == blob
+
+
+def test_staging_leaves_caller_index_and_objects_alone(
+    upstream: GitUpstream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caller = upstream.path.parent / "caller"
+    caller.mkdir()
+    upstream._git("init", "-q", cwd=caller)
+    (caller / "local").write_bytes(b"staged")
+    upstream._git("add", "local", cwd=caller)
+    before = _snapshot(caller / ".git")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(caller / ".git/index"))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(caller / ".git/objects"))
+    result = _pull(upstream)
+    assert result.exit_code == 0, result.output
+    assert (caller.parent / "memory/gold/docs/note.md").read_bytes() == b"next"
+    assert _snapshot(caller / ".git") == before

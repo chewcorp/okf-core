@@ -214,6 +214,8 @@ okf pull --bundle gold
 ```
 
 This copies `bundles/gold` from the upstream’s `main` branch into `memory/gold`.
+Relative local Git paths start at the directory containing `okf-core.toml`.
+The copy preserves committed file bytes, without Git checkout conversions.
 The sibling file `memory/gold.okf.lock` records the full commit ID and the selected
 subpath as JSON. Omitting `subpath` copies the whole repository tree. Use a
 dedicated, initially empty or absent bundle root and keep local files and caches
