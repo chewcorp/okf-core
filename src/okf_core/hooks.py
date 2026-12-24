@@ -221,6 +221,9 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     Load trusted Python modules or zero-argument plugin classes listed in
     ``bundle.plugins``. A failed load or registration raises ``ConfigError``.
 
+    A bundle-root ``log.md`` supplies a last-resort move resolver. Its contents
+    are loaded only if earlier resolvers defer.
+
     If ``bundle.okf_cache_dir`` is configured, the cache file is opened through
     :func:`okf_core.cache_db.open_cache` (creating a missing one at the
     current schema version) and the SQLite cache plugin is registered. A file
@@ -250,6 +253,11 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
 
             pm.register(SqliteCachePlugin(bundle, db))
         pm.cache_problems = problems
+
+    if (bundle.bundle_root / "log.md").is_file():
+        from okf_core.logs import LogMoveResolver
+
+        pm.register(LogMoveResolver())
 
     return pm
 

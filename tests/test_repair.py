@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -7,10 +8,11 @@ import pytest
 from okf_core import (
     BundleConfig,
     DocumentChangePlanningError,
+    log_concept_move,
     plan_graph_repair,
     repair_graph,
 )
-from okf_core.hooks import hookimpl
+from okf_core.hooks import get_hook_manager, hookimpl
 
 
 def _bundle(root: Path) -> BundleConfig:
@@ -355,3 +357,147 @@ def test_repair_graph_applies_and_is_idempotent(
     assert result2.updated_files == ()
     assert result2.resolved_links == ()
     assert result2.unresolved_links == ()
+
+
+def _resolve_move(bundle: BundleConfig, old: str) -> Path | None:
+    return get_hook_manager(bundle).hook.okf_fetch_moved_concept_path(
+        bundle=bundle, dead_concept_id=old
+    )
+
+
+def test_log_move_single(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    target = tmp_path / "notes/new (copy.md"
+    _write(target, "new")
+    log_concept_move(bundle, "old[1]", target)
+    assert _resolve_move(bundle, "old[1]") == target
+
+
+def test_log_move_chain_repairs_link(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    source = tmp_path / "source.md"
+    _write(source, "[a](a.md#intro)\n")
+    middle = tmp_path / "sub/b.md"
+    _write(middle, "b")
+    log_concept_move(bundle, "a", middle, today=date(2001, 1, 1))
+    middle.rename(tmp_path / "c.md")
+    log_concept_move(bundle, "sub/b", "c.md", today=date(2026, 1, 1))
+    repair_graph(bundle)
+    assert source.read_text() == "[a](c.md#intro)\n"
+
+
+def test_log_move_newest_record_wins(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    for name in ("first.md", "latest.md"):
+        _write(tmp_path / name, "target")
+        log_concept_move(bundle, "a", name, today=date(2026, 1, 1))
+    assert _resolve_move(bundle, "a") == tmp_path / "latest.md"
+
+
+def test_log_move_cycle(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    _write(tmp_path / "b.md", "b")
+    log_concept_move(bundle, "a", "b.md")
+    (tmp_path / "b.md").rename(tmp_path / "a.md")
+    log_concept_move(bundle, "b", "a.md")
+    assert _resolve_move(bundle, "a") is None
+
+
+def test_log_move_missing_final(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    _write(tmp_path / "b.md", "b")
+    log_concept_move(bundle, "a", "b.md")
+    (tmp_path / "b.md").unlink()
+    assert _resolve_move(bundle, "a") is None
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        '**Update**: [a](b.md "moved to")',
+        "**Moved**: [a](b.md)",
+        '**Moved**: see [a](b.md "moved to")',
+        '**Moved**: [a](../b.md "moved to")',
+        '**Moved**: [a](index.md "moved to")',
+    ],
+)
+def test_log_move_no_valid_record(tmp_path: Path, entry: str) -> None:
+    _write(tmp_path / "log.md", f"## 2026-01-01\n\n- {entry}\n")
+    _write(tmp_path / "b.md", "b")
+    _write(tmp_path / "index.md", "index")
+    assert _resolve_move(_bundle(tmp_path), "a") is None
+
+
+def test_log_move_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "log.md").write_bytes(b"\xff")
+    with pytest.raises(DocumentChangePlanningError, match="Cannot read move log"):
+        _resolve_move(_bundle(tmp_path), "a")
+
+
+class _ConfiguredResolver:
+    @hookimpl
+    def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
+        return Path("preferred.md") if dead_concept_id == "hit" else None
+
+
+@pytest.mark.parametrize("old", ["hit", "miss"])
+@pytest.mark.parametrize("logged", [True, False])
+def test_log_move_precedence(tmp_path: Path, old: str, logged: bool) -> None:
+    bundle = _bundle(tmp_path).model_copy(
+        update={"plugins": (f"{__name__}:_ConfiguredResolver",)}
+    )
+    _write(tmp_path / "log.md", "## 2026-01-01\n")
+    if logged:
+        _write(tmp_path / "fallback.md", "fallback")
+        log_concept_move(bundle, old, "fallback.md", today=date(2026, 1, 1))
+    expected = tmp_path / "fallback.md" if logged else None
+    if old == "hit":
+        expected = Path("preferred.md")
+    assert _resolve_move(bundle, old) == expected
+
+
+def test_log_move_reused_path(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    _write(tmp_path / "source.md", "[a](a.md)\n")
+    _write(tmp_path / "c.md", "former b")
+    log_concept_move(bundle, "b", "c.md", today=date(2026, 1, 5))
+    _write(tmp_path / "b.md", "former a")
+    log_concept_move(bundle, "a", "b.md", today=date(2026, 1, 6))
+    repair_graph(bundle)
+    assert (tmp_path / "source.md").read_text() == "[a](b.md)\n"
+
+
+def test_log_move_literal_percent(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    _write(tmp_path / "source.md", "[old](old.md)\n")
+    _write(tmp_path / "notes copy.md", "other")
+    _write(tmp_path / "notes%20copy.md", "wanted")
+    log_concept_move(bundle, "old", "notes%20copy.md")
+    repair_graph(bundle)
+    assert (tmp_path / "source.md").read_text() == "[old](notes%2520copy.md)\n"
+
+
+def test_log_move_excluded_destination(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path).model_copy(update={"exclude": ("archive/*.md",)})
+    _write(tmp_path / "source.md", "[old](old.md)\n")
+    _write(tmp_path / "archive/new.md", "excluded")
+    log_concept_move(bundle, "old", "archive/new.md")
+    result = repair_graph(bundle)
+    assert len(result.unresolved_links) == 1
+    assert result.updated_files == ()
+
+
+def test_log_move_reused_intermediate_moves_again(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    source = tmp_path / "source.md"
+    _write(source, "[A](a.md)\n")
+    _write(tmp_path / "a.md", "A")
+    _write(tmp_path / "x.md", "X")
+    moves = [("a", "b"), ("b", "c"), ("x", "b"), ("b", "d")]
+    for day, (old, new) in enumerate(moves, start=1):
+        target = tmp_path / f"{new}.md"
+        (tmp_path / f"{old}.md").rename(target)
+        log_concept_move(bundle, old, target, today=date(2026, 1, day))
+
+    repair_graph(bundle)
+    assert source.read_text() == "[A](c.md)\n"
