@@ -35,7 +35,9 @@ class StableIdMoveResolver:
         """Return the new bundle-relative path for an unambiguous, live ID."""
         return self.find_move(dead_concept_id, dead_concept_id)
 
-    def find_move(self, dead_id: str, alternate_id: str) -> Path | None:
+    def find_move(
+        self, dead_id: str, alternate_id: str, link: ConceptLink | None = None
+    ) -> Path | None:
         """Look up former Markdown paths with a single historical owner."""
         with contextlib.closing(self.db.connect()) as conn:
             row = conn.execute(
@@ -45,6 +47,11 @@ class StableIdMoveResolver:
                     FROM stable_id_paths
                     WHERE field = :field AND path IN (:old_path, :alternate)
                     HAVING COUNT(DISTINCT stable_id) = 1
+                       AND (MAX(path = :old_path) OR EXISTS (
+                           SELECT 1 FROM links
+                           WHERE source_concept_id = :source AND target = :href
+                             AND target_concept_id = :root_id
+                       ))
                 )
                 SELECT latest.path
                 FROM former_owner
@@ -59,6 +66,9 @@ class StableIdMoveResolver:
                     "field": self.field,
                     "old_path": f"{dead_id}.md",
                     "alternate": f"{alternate_id}.md",
+                    "root_id": alternate_id,
+                    "source": link.source_concept_id if link else None,
+                    "href": link.target if link else None,
                 },
             ).fetchone()
         return Path(row[0]) if row is not None else None

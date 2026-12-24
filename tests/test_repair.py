@@ -9,6 +9,7 @@ from click.testing import CliRunner
 from okf_core import (
     BundleConfig,
     DocumentChangePlanningError,
+    build_bundle_graph,
     log_concept_move,
     plan_graph_repair,
     repair_graph,
@@ -488,8 +489,6 @@ def test_stable_move_resolver_precedence(cached_move: BundleConfig, case: str) -
         update={"plugins": (f"{__name__}:_FirstConfiguredResolver",)}
     )
     root = bundle.bundle_root
-    _write(root / "fallback.md", "---\ntype: Note\nid: fallback\n---\n")
-    log_concept_move(bundle, "hit", "fallback.md", today=date(2026, 1, 1))
     if case == "history-miss":
         (root / "archive/target.md").unlink()
     scan_bundle(bundle)
@@ -552,6 +551,9 @@ def test_stable_move_history_lookup(
         ("field-change", None),
         ("legacy-root", "../archive/target.md"),
         ("legacy-conflict", None),
+        ("legacy-untracked", None),
+        ("legacy-existing", None),
+        ("legacy-scan-only", None),
         ("frontmatter", None),
         ("empty-label", "archive/target.md"),
     ],
@@ -565,14 +567,27 @@ def test_graph_repair_limits_history_to_the_original_body_target(
     if case == "field-change":
         bundle = bundle.model_copy(update={"stable_id_field": "uid"})
         _write(root / "other.md", "---\ntype: Note\nuid: original\n---\n")
-    elif case in {"legacy-root", "legacy-conflict"}:
+    elif case.startswith("legacy-"):
         root.joinpath("topics").mkdir()
         source = source.rename(root / "topics/source.md")
-        if case == "legacy-conflict":
-            old = root / "topics/hit.md"
-            _write(old, "---\ntype: Note\nid: other\n---\n")
+        old = root / "topics/hit.md"
+        target = root / "archive/target.md"
+        target.rename(root / "hit.md")
+        if case in {"legacy-conflict", "legacy-untracked"}:
+            content = (
+                "---\ntype: Note\nid: other\n---\n"
+                if case == "legacy-conflict"
+                else "Other"
+            )
+            _write(old, content)
             scan_bundle(bundle)
             old.rename(root / "other.md")
+        if case in {"legacy-root", "legacy-existing"}:
+            build_bundle_graph(bundle)
+        (root / "hit.md").rename(target)
+        if case == "legacy-existing":
+            _write(old, "Excluded")
+            bundle = bundle.model_copy(update={"exclude": ("topics/hit.md",)})
     elif case == "frontmatter":
         _write(source, "---\ntype: Note\nid: source\nsuperseded_by: hit.md\n---\n")
     else:

@@ -69,9 +69,11 @@ def _link_sort_key(link: ConceptLink) -> tuple[str, str]:
 
 def _validate_hook_path(
     bundle: BundleConfig,
-    raw_path: Path,
-) -> tuple[Path | None, str]:
-    """Normalize and validate a hook-returned Path, or report why it is unusable.
+    raw_path: Path | None,
+    invalid_reason_by_dead_id: dict[str, str],
+    dead_id: str,
+) -> Path | None:
+    """Normalize and validate a hook-returned Path, or None if unusable.
 
     A plugin's answer is untrusted input: it may return a path relative to
     the current working directory rather than bundle_root (the natural
@@ -85,17 +87,21 @@ def _validate_hook_path(
     producing a wrong -- or newly broken -- href.
     """
 
+    if raw_path is None:
+        return None
     candidate = raw_path if raw_path.is_absolute() else bundle.bundle_root / raw_path
     candidate = candidate.resolve(strict=False)
     try:
         path_to_concept_id(candidate, bundle)
     except ConceptPathError as exc:
-        return None, f"invalid-resolved-path: {exc}"
+        invalid_reason_by_dead_id[dead_id] = f"invalid-resolved-path: {exc}"
+        return None
     if not candidate.is_file():
-        return None, (
+        invalid_reason_by_dead_id[dead_id] = (
             f"invalid-resolved-path: resolved concept file does not exist: {candidate}"
         )
-    return candidate, ""
+        return None
+    return candidate
 
 
 class _MovePathLookup:
@@ -108,39 +114,37 @@ class _MovePathLookup:
             "okf_fetch_moved_concept_path",
             remove_plugins=[] if self.history is None else [self.history],
         )
-        self.unresolved_reason = (
-            "unresolved"
-            if pm.hook.okf_fetch_moved_concept_path.get_hookimpls()
-            else "no-plugin-registered"
-        )
         self.legacy = self.history is not None and _uses_bundle_root_fallback(
             bundle_declared_okf_version(bundle)
         )
         self.entries = {entry.concept_id: entry for entry in manifest.concepts}
         self.body_targets: dict[str, set[str]] = {}
         self.history_paths: dict[tuple[str, str], Path | None] = {}
-        self.fallback_paths: dict[str, tuple[Path | None, str]] = {}
+        self.fallback_paths: dict[str, Path | None] = {}
 
-    def find(self, link: ConceptLink, dead_id: str) -> tuple[Path | None, str]:
+    def find(self, link: ConceptLink, dead_id: str) -> Path | None:
         path = self._history_path(link, dead_id)
         if path is not None:
-            return _validate_hook_path(self.bundle, path)
+            return path
         if dead_id not in self.fallback_paths:
-            path = self.other_resolvers(dead_concept_id=dead_id, bundle=self.bundle)
-            self.fallback_paths[dead_id] = (
-                _validate_hook_path(self.bundle, path)
-                if path is not None
-                else (None, self.unresolved_reason)
+            self.fallback_paths[dead_id] = self.other_resolvers(
+                dead_concept_id=dead_id, bundle=self.bundle
             )
         return self.fallback_paths[dead_id]
 
     def _history_path(self, link: ConceptLink, dead_id: str) -> Path | None:
-        if self.history is None or not self._is_body_link(link):
+        if (
+            self.history is None
+            or link.target_path.exists()
+            or not self._is_body_link(link)
+        ):
             return None
         alternate_id = self._legacy_root_id(link) if self.legacy else None
-        key = (dead_id, alternate_id or dead_id)
+        key = (link.source_concept_id, link.target)
         if key not in self.history_paths:
-            self.history_paths[key] = self.history.find_move(*key)
+            self.history_paths[key] = self.history.find_move(
+                dead_id, alternate_id or dead_id, link
+            )
         return self.history_paths[key]
 
     def _is_body_link(self, link: ConceptLink) -> bool:
@@ -215,7 +219,9 @@ def plan_graph_repair(bundle: BundleConfig) -> RepairPreparation:
             f"broken links: {problem_paths}",
         )
 
-    lookup = _MovePathLookup(bundle, manifest, get_hook_manager(bundle))
+    pm = get_hook_manager(bundle)
+    hook_has_impls = bool(pm.hook.okf_fetch_moved_concept_path.get_hookimpls())
+    lookup = _MovePathLookup(bundle, manifest, pm)
     rewrites_by_file: dict[Path, dict[str, LinkRewrite]] = {}
     # Keyed by (path, href) like rewrites_by_file, but a list: a single href
     # can occur more than once in one file (e.g. two separate [text](dead.md)
@@ -230,8 +236,18 @@ def plan_graph_repair(bundle: BundleConfig) -> RepairPreparation:
             unresolved.append(UnresolvedBrokenLink(link, "not-concept-shaped"))
             continue
 
-        new_path, reason = lookup.find(link, dead_id)
+        invalid_reason_by_dead_id: dict[str, str] = {}
+        new_path = _validate_hook_path(
+            bundle, lookup.find(link, dead_id), invalid_reason_by_dead_id, dead_id
+        )
+
         if new_path is None:
+            if dead_id in invalid_reason_by_dead_id:
+                reason = invalid_reason_by_dead_id[dead_id]
+            elif hook_has_impls:
+                reason = "unresolved"
+            else:
+                reason = "no-plugin-registered"
             unresolved.append(UnresolvedBrokenLink(link, reason))
             continue
 
