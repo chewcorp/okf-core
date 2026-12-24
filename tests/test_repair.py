@@ -454,3 +454,34 @@ def test_log_move_precedence(tmp_path: Path, old: str, logged: bool) -> None:
     if old == "hit":
         expected = Path("preferred.md")
     assert _resolve_move(bundle, old) == expected
+
+
+def test_log_move_reused_path(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    _write(tmp_path / "source.md", "[a](a.md)\n")
+    _write(tmp_path / "c.md", "former b")
+    log_concept_move(bundle, "b", "c.md", today=date(2026, 1, 5))
+    _write(tmp_path / "b.md", "former a")
+    log_concept_move(bundle, "a", "b.md", today=date(2026, 1, 6))
+    repair_graph(bundle)
+    assert (tmp_path / "source.md").read_text() == "[a](b.md)\n"
+
+
+def test_log_move_literal_percent(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path)
+    _write(tmp_path / "source.md", "[old](old.md)\n")
+    _write(tmp_path / "notes copy.md", "other")
+    _write(tmp_path / "notes%20copy.md", "wanted")
+    log_concept_move(bundle, "old", "notes%20copy.md")
+    repair_graph(bundle)
+    assert (tmp_path / "source.md").read_text() == "[old](notes%2520copy.md)\n"
+
+
+def test_log_move_excluded_destination(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path).model_copy(update={"exclude": ("archive/*.md",)})
+    _write(tmp_path / "source.md", "[old](old.md)\n")
+    _write(tmp_path / "archive/new.md", "excluded")
+    log_concept_move(bundle, "old", "archive/new.md")
+    result = repair_graph(bundle)
+    assert len(result.unresolved_links) == 1
+    assert result.updated_files == ()

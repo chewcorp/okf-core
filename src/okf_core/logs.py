@@ -14,6 +14,7 @@ from urllib.parse import unquote
 from okf_core.config import BundleConfig
 from okf_core.documents import ValidationFinding
 from okf_core.hooks import hookimpl
+from okf_core.manifest import _is_excluded
 from okf_core.markdown_engine import MARKDOWN as _MARKDOWN
 from okf_core.markdown_engine import link_children as _link_children
 from okf_core.markdown_engine import parse_inline_children as _parse_inline_children
@@ -1055,7 +1056,8 @@ def _build_move_entry(old_concept_id: str, new_relative_path: str) -> LogEntry:
     unescape on read, via the same rules both directions), so no
     representability pre-check is needed here any more.
     """
-    href = _MARKDOWN.normalizeLink(new_relative_path)
+    # normalizeLink preserves existing URL escapes, but this is a literal path.
+    href = _MARKDOWN.normalizeLink(new_relative_path.replace("%", "%25"))
     text = _render_inline_children(
         _link_children(href, old_concept_id, title=_MOVE_ENTRY_TITLE)
     )
@@ -1079,17 +1081,18 @@ def _logged_move(entry: LogEntry) -> tuple[str, Path] | None:
     return anchor.content, Path(*parts)
 
 
-def _load_moves(path: Path) -> dict[str, Path]:
+def _load_moves(path: Path) -> dict[str, tuple[int, Path]]:
     try:
         parsed = load_log(path)
     except (OSError, UnicodeError) as exc:
         raise DocumentChangePlanningError(path, f"Cannot read move log: {exc}") from exc
-    moves: dict[str, Path] = {}
+    moves: dict[str, tuple[int, Path]] = {}
     for section in parsed.sections:
         for entry in section.entries:
             if move := _logged_move(entry):
                 # The writer prepends both sections and same-day entries.
-                moves.setdefault(*move)
+                old, destination = move
+                moves.setdefault(old, (len(moves), destination))
     return moves
 
 
@@ -1097,7 +1100,7 @@ class LogMoveResolver:
     """Index move records lazily, once per bundle hook manager."""
 
     def __init__(self) -> None:
-        self._moves: dict[str, Path] | None = None
+        self._moves: dict[str, tuple[int, Path]] | None = None
 
     @hookimpl(trylast=True)
     def okf_fetch_moved_concept_path(
@@ -1109,16 +1112,27 @@ class LogMoveResolver:
         seen: set[str] = set()
         target: Path | None = None
         current = dead_concept_id
+        previous = len(self._moves)
         while current in self._moves:
             if current in seen:
                 return None
+            position, relative = self._moves[current]
+            # A move out before the arrival belongs to a previous occupant.
+            if position >= previous:
+                break
+            previous = position
             seen.add(current)
-            target = bundle.bundle_root / self._moves[current]
+            target = bundle.bundle_root / relative
             try:
                 current = path_to_concept_id(target, bundle)
             except (ConceptPathError, ValueError):
                 return None
-        return target.resolve() if target is not None and target.is_file() else None
+        if target is None or not target.is_file():
+            return None
+        resolved = target.resolve()
+        if _is_excluded(resolved, bundle.bundle_root.resolve(), bundle):
+            return None
+        return resolved
 
 
 def _move_already_logged(
