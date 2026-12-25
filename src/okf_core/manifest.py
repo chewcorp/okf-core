@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from okf_core.cache_db import CacheProblem
 from okf_core.config import BundleConfig
@@ -19,6 +19,9 @@ from okf_core.paths import (
     _path_to_concept_id_in_root,
     is_reserved_concept_path,
 )
+
+if TYPE_CHECKING:
+    from okf_core.hooks import OkfPluginManager
 
 
 @dataclass(frozen=True)
@@ -101,7 +104,13 @@ def scan_bundle(bundle: BundleConfig) -> BundleManifest:
 
     from okf_core.hooks import get_hook_manager
 
-    pm = get_hook_manager(bundle)
+    return _scan_with_hooks(bundle, root, get_hook_manager(bundle))
+
+
+def _scan_with_hooks(
+    bundle: BundleConfig, root: Path, pm: OkfPluginManager
+) -> BundleManifest:
+    """Share a single plugin instance across a scan and its enclosing search."""
 
     try:
         pm.hook.okf_start_scan(bundle=bundle)
