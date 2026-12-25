@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,7 +21,7 @@ class BundleWriteSafetyProblem:
 
 
 def pulled_bundle_problem(
-    directory: Path, *, sourced: bool = False
+    directory: Path, sourced_roots: Sequence[Path] = ()
 ) -> BundleWriteSafetyProblem | None:
     """Check source ownership or a sibling pull lock, including enclosing copies.
 
@@ -28,7 +29,9 @@ def pulled_bundle_problem(
     """
     directory = directory.resolve()
     for root in (directory, *directory.parents):
-        if sourced or (root.name and root.with_name(root.name + ".okf.lock").is_file()):
+        if root in sourced_roots or (
+            root.name and root.with_name(root.name + ".okf.lock").is_file()
+        ):
             return BundleWriteSafetyProblem(
                 path=root,
                 message=(
@@ -44,9 +47,7 @@ def check_bundle_write_safety(
 ) -> BundleWriteSafetyProblem | None:
     """Check pull ownership and index metadata. Previews only check metadata."""
     if not preview:
-        problem = pulled_bundle_problem(
-            bundle.bundle_root, sourced=bundle.source is not None
-        )
+        problem = pulled_bundle_problem(bundle.bundle_root, bundle.sourced_roots)
         if problem is not None:
             return problem
 

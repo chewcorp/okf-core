@@ -15,6 +15,7 @@ from urllib.parse import quote, unquote, urlsplit
 from markdown_it import MarkdownIt
 
 from okf_core.cache_db import CacheProblem
+from okf_core.change_envelope import require_writable_targets
 from okf_core.config import BundleConfig
 from okf_core.documents import DocumentParseError, parse_concept_document
 from okf_core.index import bundle_declared_okf_version
@@ -1035,6 +1036,7 @@ def apply_link_suggestions(
     prep = plan_link_suggestions_apply(
         bundle, suggestions, heading=heading, level=level
     )
+    require_writable_targets(bundle, *prep.section_plans)
     updated: list[Path] = []
     for path, plan in prep.section_plans.items():
         result = apply_document_change(bundle, plan)

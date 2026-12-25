@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from okf_core.change_envelope import require_writable_targets
 from okf_core.config import BundleConfig
 from okf_core.graph import (
     SCAN_FAILURE_KINDS,
@@ -202,6 +203,12 @@ def move_concept(
             regenerated_indexes=(),
         )
 
+    require_writable_targets(
+        bundle,
+        prep.file_move_plan.source_path,
+        prep.file_move_plan.dest_path,
+        *prep.link_rewrite_plans,
+    )
     updated: list[Path] = []
     for path, plan in prep.link_rewrite_plans.items():
         result = apply_document_change(bundle, plan)

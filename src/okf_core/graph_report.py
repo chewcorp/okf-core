@@ -235,12 +235,11 @@ def render_graph_json(
 def require_report_destination(path: Path, sourced_roots: Sequence[Path] = ()) -> None:
     """Protect both the directory entry removed by unlink and a write's target."""
     for directory in {path.parent.resolve(), path.resolve().parent}:
-        source = next(
-            (root for root in sourced_roots if directory.is_relative_to(root)), None
-        )
-        problem = pulled_bundle_problem(source or directory, sourced=source is not None)
+        problem = pulled_bundle_problem(directory, sourced_roots)
         if problem:
-            raise GraphReportError(problem.message)
+            raise GraphReportError(
+                f"{problem.message} Pass --output outside the bundle."
+            )
 
 
 def apply_graph_report_output_file(

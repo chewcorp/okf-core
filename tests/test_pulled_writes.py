@@ -85,9 +85,11 @@ def test_cli_refuses_before_writing(pulled: Path, command: str) -> None:
     [cmd + " --dry-run" for cmd in _DRY_RUN]
     + [
         "stable-id a",
+        "stable-id a --write",
         "unlinked-mentions",
         "search Alpha",
         "scan",
+        "validate",
         "graph-report --output out",
     ],
 )
@@ -95,15 +97,57 @@ def test_preview_and_reads(pulled: Path, command: str) -> None:
     before = _snapshot(pulled)
     result = _runner().invoke(cli, command.split())
     assert result.exit_code == 0, result.output
+    if command.startswith("stable-id"):
+        assert result.stdout.strip() == "a"
     assert _snapshot(pulled) == before
 
 
-def test_validate_still_runs(pulled: Path) -> None:
-    before = _snapshot(pulled)
-    result = _runner().invoke(cli, ["validate"])
-    assert result.exit_code == 0
-    assert "Validated bundle" in result.stderr
-    assert _snapshot(pulled) == before
+@pytest.fixture(params=["source", "lock"])
+def single_marker(pulled: Path, request: pytest.FixtureRequest) -> Path:
+    if request.param == "source":
+        Path("gold.okf.lock").unlink()
+    else:
+        Path("okf-core.toml").write_text(_CONFIG)
+    return pulled
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "stamp-status gold/a.md --status draft",
+        "move gold/a.md local.md",
+        "move note.md gold/new.md",
+        "move note.md renamed.md",
+        "index --recurse",
+        "index --directory gold/missing",
+        "graph-repair",
+        "unlinked-mentions --apply",
+    ],
+)
+def test_parent_checks_all_targets(single_marker: Path, command: str) -> None:
+    pulled = single_marker
+    config = Path("okf-core.toml")
+    config.write_text(
+        config.read_text()
+        + f'[bundles.local]\nbundle_root = "."\nenable_id_history = true\nokf_cache_dir = "../{pulled.parent.name}-cache"\n'
+    )
+    for folder in [Path("."), pulled]:
+        # Sort a writable note before gold so a late refusal exposes partial writes.
+        (folder / "aaa.md").write_text(
+            "---\ntype: note\n---\n[link](/note.md) Beta Planet [old](/lost.md)\n"
+        )
+    Path("note.md").write_text("---\ntype: note\nid_history: [lost]\n---\nHello\n")
+    before = _snapshot(pulled.parent)
+    result = _runner().invoke(cli, command.split() + ["--bundle", "local"])
+    assert result.exit_code == 1 and "upstream" in result.stderr, result.output
+    assert _snapshot(pulled.parent) == before
+
+
+def test_default_report_hint(pulled: Path) -> None:
+    (pulled.parent / "wiki-graph-out").symlink_to(pulled, target_is_directory=True)
+    result = _runner().invoke(cli, ["graph-report"])
+    assert result.exit_code == 2
+    assert "upstream" in result.stderr and "Pass --output" in result.stderr
 
 
 @pytest.mark.parametrize("source", [False, True])
@@ -178,19 +222,12 @@ def test_cleanup_checks_all_files_before_unlink(pulled: Path) -> None:
     assert (pulled / "graph.json").read_text() == "{}"
 
 
-@pytest.mark.parametrize("marker", ["source", "lock"])
-def test_report_checks_future_destination_before_cleanup(
-    pulled: Path, marker: str
-) -> None:
-    if marker == "source":
-        Path("gold.okf.lock").unlink()
-    else:
-        Path("okf-core.toml").write_text(_CONFIG)
+def test_report_checks_future_destination_before_cleanup(single_marker: Path) -> None:
     output = Path("out")
     output.mkdir()
     summary = output / "SUMMARY.md"
     summary.write_text("keep")
-    (output / "default").symlink_to(pulled, target_is_directory=True)
+    (output / "default").symlink_to(single_marker, target_is_directory=True)
     result = _runner().invoke(cli, ["graph-report", "--output", "out"])
     assert result.exit_code == 2
     assert "upstream" in result.stderr

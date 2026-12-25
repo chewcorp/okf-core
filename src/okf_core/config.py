@@ -157,6 +157,13 @@ class BundleConfig(BaseModel):
     enable_id_history: bool = Field(default=False, strict=True)
     plugins: tuple[str, ...] = ()
     source: BundleSource | None = None
+    # Resolved project context only. Not a setting in _BundleInput.
+    other_source_roots: tuple[Path, ...] = Field(default=(), exclude=True, repr=False)
+
+    @property
+    def sourced_roots(self) -> tuple[Path, ...]:
+        """Roots protected even before their first pull, including nested bundles."""
+        return ((self.bundle_root,) if self.source else ()) + self.other_source_roots
 
     @field_validator("stable_id_field")
     @classmethod
@@ -449,10 +456,17 @@ def _resolve_bundles(
             )
         }
 
-    return {
+    bundles = {
         name: _resolve_bundle(name, bundle, defaults, overrides, project_root)
         for name, bundle in raw_bundles.items()
     }
+
+    sources = {name: b.bundle_root for name, b in bundles.items() if b.source}
+    for name, bundle in bundles.items():
+        others = tuple(root for key, root in sources.items() if key != name)
+        if others:
+            bundles[name] = bundle.model_copy(update={"other_source_roots": others})
+    return bundles
 
 
 def _resolve_bundle(

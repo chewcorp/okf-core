@@ -53,6 +53,7 @@ from okf_core import (
     serialize_concept_document,
     validate_bundle,
 )
+from okf_core.change_envelope import require_writable_targets
 from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_append, plan_log_append
 from okf_core.moves import move_concept, plan_move_concept
@@ -99,9 +100,7 @@ def _load(
         sys.exit(2)
     bundle = cfg.bundles[bundle_name]
     if writing:
-        problem = pulled_bundle_problem(
-            bundle.bundle_root, sourced=bundle.source is not None
-        )
+        problem = pulled_bundle_problem(bundle.bundle_root, bundle.sourced_roots)
         if problem:
             raise click.ClickException(problem.message)
     return cfg, bundle
@@ -1198,7 +1197,7 @@ def stable_id_cmd(
 ) -> None:
     """Retrieve, generate, or write a stable ID for a concept.
 
-    Pulled bundles are read-only. Make changes upstream.
+    Existing IDs remain readable with --write. Make changes upstream for pulled bundles.
     """
     import uuid
 
@@ -1210,7 +1209,7 @@ def stable_id_cmd(
         click.echo(str(uuid.uuid4()))
         return
 
-    _, bundle = _load(config_path, bundle_name, writing=write)
+    _, bundle = _load(config_path, bundle_name)
 
     if bundle.stable_id_field is None:
         click.echo(
@@ -1663,7 +1662,7 @@ def _stamp_config_options(f: Any) -> Any:
     f = click.option(
         "--dry-run",
         is_flag=True,
-        help="Show the planned stamp without writing anything.",
+        help="Show the planned stamp without writing anything. Make changes upstream for pulled bundles.",
     )(f)
     return f
 
@@ -1702,8 +1701,6 @@ def stamp_generated_cmd(
     current content was produced. `--by` and `--at` are validated before
     any file is touched; setting `generated` to a value that already
     matches the document's current value is a no-op.
-
-    Pulled bundles are read-only. Make changes upstream.
     """
     _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
@@ -1782,8 +1779,6 @@ def stamp_verified_cmd(
     an existing bare-mapping value is not rewritten into list form just to
     canonicalize it. A genuinely new event is appended, and the field is
     always written back as a list from that point on.
-
-    Pulled bundles are read-only. Make changes upstream.
     """
     _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
@@ -1847,8 +1842,6 @@ def stamp_status_cmd(
     """Set PATH's top-level `status` lifecycle field (OKF v0.2 §5.4).
 
     Setting `status` to its already-current value is a no-op.
-
-    Pulled bundles are read-only. Make changes upstream.
     """
     _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
@@ -1910,8 +1903,6 @@ def stamp_stale_after_cmd(
     """Set PATH's top-level `stale_after` lifecycle field (OKF v0.2 §5.5).
 
     Setting `stale_after` to its already-current value is a no-op.
-
-    Pulled bundles are read-only. Make changes upstream.
     """
     _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
@@ -2419,6 +2410,11 @@ def index_cmd(
         )
     else:
         dirs_to_index = [resolved_target_dir]
+
+    try:
+        require_writable_targets(bundle, *(d / "index.md" for d in dirs_to_index))
+    except DocumentChangeError as exc:
+        raise click.ClickException(str(exc)) from exc
 
     problems_resolved = []
     for p in manifest.problems:

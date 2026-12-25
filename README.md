@@ -265,7 +265,8 @@ elsewhere. A new commit or subpath replaces the entire copy, including any local
 Make changes upstream, then run `okf pull` again. Bundle content is read-only
 as soon as you configure a source, so a local write cannot populate the empty
 root needed for the first pull. The sibling `<root>.okf.lock` file also protects
-the copy if you remove the source table. To edit a separate local copy, give
+the copy if you remove the source table. This includes writes through a parent
+bundle, such as a move that rewrites links in the copy. To edit a separate local copy, give
 it its own root without a source or sibling lock.
 
 You can still scan, search, validate, preview changes with `--dry-run`, and
@@ -474,7 +475,7 @@ This command interacts with the bundle's `stable_id_field` (which must be config
 - **Without `CONCEPT_ID`:** Generates a fresh UUID4, prints it to `stdout`, and exits.
 - **With `CONCEPT_ID`:**
   - Resolves the concept ID to its path.
-  - If a stable ID already exists in the frontmatter, it prints it to `stdout`.
+  - Without `--force`, an existing ID is printed even with `--write` on a pulled copy.
   - If the stable ID is missing (or if `--force` is specified), it generates a new UUID4 and prints it to `stdout`.
   - If `--write` is specified, it writes the new stable ID back to the concept file on disk, printing a confirmation message to `stderr`. The write goes through the same plan/apply safety envelope as `okf move`: it exits `1` and leaves the file unchanged if a write-safety refusal applies, or if the file's content no longer matches what was read when the write was planned (including the target having been replaced by a symlink in the meantime).
 

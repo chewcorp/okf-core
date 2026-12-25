@@ -24,7 +24,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from okf_core.config import BundleConfig
-from okf_core.write_safety import check_bundle_write_safety
+from okf_core.write_safety import check_bundle_write_safety, pulled_bundle_problem
 
 
 class DocumentChangeError(Exception):
@@ -266,6 +266,7 @@ def apply_document_change(
 
     _require_plan_target(bundle_root, plan.path)
     _require_bundle_write_safety(bundle)
+    require_writable_targets(bundle, plan.path)
     if plan.original_exists:
         _, current_mode = _read_for_apply(plan)
     else:
@@ -412,6 +413,7 @@ def apply_file_move(bundle: BundleConfig, plan: FileMovePlan) -> FileMoveResult:
     _require_plan_target(bundle_root, plan.source_path)
     _require_plan_target(bundle_root, plan.dest_path)
     _require_bundle_write_safety(bundle)
+    require_writable_targets(bundle, plan.source_path, plan.dest_path)
 
     current_hash = _current_regular_file_sha256(plan.source_path)
     if current_hash != plan.source_sha256:
@@ -587,6 +589,13 @@ def _require_plan_target(
             path,
             f"Document change target is outside bundle root {bundle_root}",
         ) from exc
+
+
+def require_writable_targets(bundle: BundleConfig, *paths: Path) -> None:
+    """Check all destination directories before the first mutation in a batch."""
+    for directory in {path.parent for path in paths}:
+        if problem := pulled_bundle_problem(directory, bundle.sourced_roots):
+            raise DocumentChangeSafetyError(problem.path, problem.message)
 
 
 def _require_bundle_write_safety(
