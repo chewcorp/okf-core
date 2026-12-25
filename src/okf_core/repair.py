@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from okf_core.change_envelope import require_writable_targets
 from okf_core.config import BundleConfig
 from okf_core.graph import (
     SCAN_FAILURE_KINDS,
@@ -352,6 +353,7 @@ def repair_graph(bundle: BundleConfig) -> RepairResult:
     """
 
     prep = plan_graph_repair(bundle)
+    require_writable_targets(bundle, *prep.link_rewrite_plans)
     updated: list[Path] = []
     for path, plan in prep.link_rewrite_plans.items():
         result = apply_document_change(bundle, plan)

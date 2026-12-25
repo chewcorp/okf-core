@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,8 +20,36 @@ class BundleWriteSafetyProblem:
     message: str
 
 
-def check_bundle_write_safety(bundle: BundleConfig) -> BundleWriteSafetyProblem | None:
-    """Return a problem when bundle-level metadata makes writes unsafe."""
+def pulled_bundle_problem(
+    directory: Path, sourced_roots: Sequence[Path] = ()
+) -> BundleWriteSafetyProblem | None:
+    """Check source ownership or a sibling pull lock, including enclosing copies.
+
+    Path-only report writers have no bundle config and can see only locks.
+    """
+    directory = directory.resolve()
+    for root in (directory, *directory.parents):
+        if root in sourced_roots or (
+            root.name and root.with_name(root.name + ".okf.lock").is_file()
+        ):
+            return BundleWriteSafetyProblem(
+                path=root,
+                message=(
+                    f"Refusing to write to pulled bundle {root}: "
+                    "make changes upstream and run okf pull to refresh the copy."
+                ),
+            )
+    return None
+
+
+def check_bundle_write_safety(
+    bundle: BundleConfig, *, preview: bool = False
+) -> BundleWriteSafetyProblem | None:
+    """Check pull ownership and index metadata. Previews only check metadata."""
+    if not preview:
+        problem = pulled_bundle_problem(bundle.bundle_root, bundle.sourced_roots)
+        if problem is not None:
+            return problem
 
     index_path = bundle.bundle_root / "index.md"
     if not index_path.is_file():

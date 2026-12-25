@@ -55,6 +55,7 @@ from okf_core.graph_report import (
     render_graph_json,
     render_graph_report,
     render_graph_summary,
+    require_report_destination,
     resolved_graph_report_forbidden_roots,
     write_bundle_graph_artifacts,
 )
@@ -116,35 +117,38 @@ def validate_graph_report_output_dir(
 
 
 def clean_stale_graph_report_artifacts(
-    output_dir: Path, forbidden_roots: Sequence[Path] = ()
+    output_dir: Path,
+    forbidden_roots: Sequence[Path] = (),
+    *,
+    sourced_roots: Sequence[Path] = (),
 ) -> None:
     """Delete known generated filenames from a previous run.
 
     Removes ``SUMMARY.md`` at ``output_dir`` and ``GRAPH_REPORT.md`` /
     ``graph.json`` in each immediate child directory, through
     :func:`apply_graph_report_output_file`. Does not recurse, delete other
-    names, or remove directories.
+    names, or remove directories. Check all destinations for pull ownership
+    before removing the first artifact.
     """
 
     if not isinstance(output_dir, Path):
         raise GraphReportError("output_dir must be a pathlib.Path")
-    apply_graph_report_output_file(
-        output_dir / _SUMMARY_FILENAME,
-        output_dir=output_dir,
-        forbidden_roots=forbidden_roots,
-        unlink=True,
-    )
-    if not output_dir.is_dir():
-        return
-    for child in output_dir.iterdir():
-        stale, _problem = _stale_child_artifacts(child)
-        for path in stale:
-            apply_graph_report_output_file(
-                path,
-                output_dir=output_dir,
-                forbidden_roots=forbidden_roots,
-                unlink=True,
-            )
+    stale = _stale_paths(output_dir)
+    for path in stale:
+        require_report_destination(path, sourced_roots)
+    for path in stale:
+        apply_graph_report_output_file(
+            path, output_dir=output_dir, forbidden_roots=forbidden_roots, unlink=True
+        )
+
+
+def _stale_paths(output_dir: Path) -> list[Path]:
+    paths = [output_dir / _SUMMARY_FILENAME]
+    if output_dir.is_dir():
+        for child in output_dir.iterdir():
+            stale, _problem = _stale_child_artifacts(child)
+            paths.extend(stale)
+    return paths
 
 
 def run_graph_report(
@@ -175,12 +179,20 @@ def run_graph_report(
     typed = _require_config(config)
     selected, is_subset = _selected_bundle_names(typed, bundle_names)
     forbidden = forbidden_graph_report_roots(typed)
-    resolved_output = _resolve_run_output_dir(typed, output_dir)
+    sourced = tuple(
+        b.bundle_root.resolve() for b in typed.bundles.values() if b.source is not None
+    )
+    resolved_output = _resolve_run_output_dir(typed, output_dir, sourced)
     typed_provenance = provenance if provenance is not None else _default_provenance()
     if provenance is not None:
         _require_run_provenance(provenance)
     pending, problems = _collect_bundle_renders(typed, selected, typed_provenance)
-    clean_stale_graph_report_artifacts(resolved_output, forbidden)
+    for row, _, _ in pending:
+        for name in _STALE_CHILD_FILENAMES:
+            require_report_destination(resolved_output / row.bundle / name, sourced)
+    clean_stale_graph_report_artifacts(
+        resolved_output, forbidden, sourced_roots=sourced
+    )
     rows, written = _write_bundle_renders(resolved_output, pending, forbidden)
     summary_path = _write_summary(
         resolved_output,
@@ -242,13 +254,17 @@ def _selected_bundle_names(
     return selected, selected != configured
 
 
-def _resolve_run_output_dir(config: OkfConfig, output_dir: Path | None) -> Path:
+def _resolve_run_output_dir(
+    config: OkfConfig, output_dir: Path | None, sourced: Sequence[Path]
+) -> Path:
     if output_dir is None:
         target = config.project_root / _DEFAULT_OUTPUT_DIRNAME
         using_default = True
     else:
         target = output_dir
         using_default = False
+    if isinstance(target, Path):
+        require_report_destination(target.expanduser() / _SUMMARY_FILENAME, sourced)
     forbidden = forbidden_graph_report_roots(config)
     try:
         return validate_graph_report_output_dir(target, forbidden)

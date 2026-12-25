@@ -24,7 +24,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from okf_core.config import BundleConfig
-from okf_core.write_safety import check_bundle_write_safety
+from okf_core.write_safety import check_bundle_write_safety, pulled_bundle_problem
 
 
 class DocumentChangeError(Exception):
@@ -243,6 +243,8 @@ def apply_document_change(
 ) -> DocumentChangeResult:
     """Apply a document change if the target still matches its planned hash.
 
+    Pulled bundles raise DocumentChangeSafetyError even for a previously built plan.
+
     Changed content is prepared in the target directory and installed with
     ``os.replace``. This provides atomic replacement on supported local
     filesystems, but it is not a multi-file transaction or a filesystem lock.
@@ -264,6 +266,7 @@ def apply_document_change(
 
     _require_plan_target(bundle_root, plan.path)
     _require_bundle_write_safety(bundle)
+    require_writable_targets(bundle, plan.path)
     if plan.original_exists:
         _, current_mode = _read_for_apply(plan)
     else:
@@ -342,7 +345,7 @@ def plan_file_move(
         raise DocumentChangePlanningError(
             exc.path, str(exc).replace("Document change target", "Move source")
         ) from exc
-    _require_bundle_write_safety(bundle)
+    _require_bundle_write_safety(bundle, preview=True)
 
     dest_path = Path(dest)
     candidate_dest = dest_path if dest_path.is_absolute() else bundle_root / dest_path
@@ -387,6 +390,8 @@ def apply_file_move(bundle: BundleConfig, plan: FileMovePlan) -> FileMoveResult:
     """Apply a file move if the source still matches its planned hash and the
     destination still does not exist.
 
+    Pulled bundles raise DocumentChangeSafetyError even for a previously built plan.
+
     Uses a create-hard-link-then-unlink sequence rather than ``os.replace``,
     so a destination that appears concurrently after planning is never
     silently overwritten: ``os.link`` fails atomically with
@@ -408,6 +413,7 @@ def apply_file_move(bundle: BundleConfig, plan: FileMovePlan) -> FileMoveResult:
     _require_plan_target(bundle_root, plan.source_path)
     _require_plan_target(bundle_root, plan.dest_path)
     _require_bundle_write_safety(bundle)
+    require_writable_targets(bundle, plan.source_path, plan.dest_path)
 
     current_hash = _current_regular_file_sha256(plan.source_path)
     if current_hash != plan.source_sha256:
@@ -478,7 +484,7 @@ def _plan_document_change(
     resolved_path, bundle_root, original_exists = _resolve_existing_target(
         bundle, path, allow_missing=allow_missing
     )
-    _require_bundle_write_safety(bundle)
+    _require_bundle_write_safety(bundle, preview=True)
     if original_exists:
         original_bytes = _read_for_planning(resolved_path)
         try:
@@ -585,8 +591,17 @@ def _require_plan_target(
         ) from exc
 
 
-def _require_bundle_write_safety(bundle: BundleConfig) -> None:
-    problem = check_bundle_write_safety(bundle)
+def require_writable_targets(bundle: BundleConfig, *paths: Path) -> None:
+    """Check all destination directories before the first mutation in a batch."""
+    for directory in {path.parent for path in paths}:
+        if problem := pulled_bundle_problem(directory, bundle.sourced_roots):
+            raise DocumentChangeSafetyError(problem.path, problem.message)
+
+
+def _require_bundle_write_safety(
+    bundle: BundleConfig, *, preview: bool = False
+) -> None:
+    problem = check_bundle_write_safety(bundle, preview=preview)
     if problem is not None:
         raise DocumentChangeSafetyError(problem.path, problem.message)
 
