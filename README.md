@@ -262,6 +262,17 @@ subpath as JSON. Omitting `subpath` copies the whole repository tree. Use a
 dedicated, initially empty or absent bundle root and keep local files and caches
 elsewhere. A new commit or subpath replaces the entire copy, including any local edits.
 
+Make changes upstream, then run `okf pull` again. Bundle content is read-only
+as soon as you configure a source, so a local write cannot populate the empty
+root needed for the first pull. The sibling `<root>.okf.lock` file also protects
+the copy if you remove the source table. To edit a separate local copy, give
+it its own root without a source or sibling lock.
+
+You can still scan, search, validate, preview changes with `--dry-run`, and
+write graph reports outside the bundle. Search cache updates are independent
+of bundle edits. Report helpers that take paths alone check for pull locks.
+Pass configured roots as `forbidden_roots` to protect them before the first pull.
+
 The command prints JSON with `bundle`, `commit`, `lock` and `changed`. When the
 commit and subpath still match, it reports `changed: false` and leaves the copy
 and lock untouched. It exits `2` for a bundle without a source and `1` if Git or
@@ -407,7 +418,7 @@ Output: A JSON status dictionary, or a JSON array of status dictionaries when `-
 
 Exits `1` if any entries were skipped, any scan problems occurred, or any directory's write was refused due to a conflict, in any targeted directories; exits `0` on clean generation.
 
-Use `--quiet` or `-q` to suppress command output and summary. Configuration/load errors (which exit with code `2`) are not suppressed.
+Use `--quiet` or `-q` to suppress command output and summary. Configuration/load errors (exit `2`) and refusals to write to a pulled bundle (exit `1`) still appear on stderr.
 
 ### `okf graph`
 
@@ -692,7 +703,10 @@ hash" instead means the target must still be missing — one that was created
 concurrently after planning raises the same `DocumentChangeConflictError`.
 Other planning, safety, and application failures use the corresponding
 `DocumentChangeError` subclasses. A `DocumentChangeSafetyError` identifies the
-bundle metadata file that made the write unsafe through its `path` attribute.
+unsafe metadata file or protected bundle root through its `path` attribute.
+Both `apply_document_change` and `apply_file_move` check pull ownership at
+apply time. Planning still checks version metadata, as does
+`check_bundle_write_safety(bundle, preview=True)`.
 
 No-op plans are verified but do not rewrite the target. Changed content is
 prepared in the target directory, flushed, and installed with an atomic file

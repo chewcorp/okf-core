@@ -26,6 +26,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The CLI and Python writers refuse edits to pulled bundles that the next `okf pull` would discard. Make changes upstream or use a read-only preview. (CCP-1448)
+
 - `log_concept_move` now keeps repeated routes after intervening moves so `okf graph-repair` can follow the right note when paths are reused. (CCP-1450)
 
 - `just ci` now checks every GitHub Actions workflow with actionlint and ShellCheck, including in remote sessions. (CCP-1394)

@@ -56,6 +56,7 @@ from okf_core.graph_model import (
     NormalizedBundleGraph,
 )
 from okf_core.markdown_engine import render_inline_children, text_children
+from okf_core.write_safety import pulled_bundle_problem
 
 _REPORT_FILENAME = "GRAPH_REPORT.md"
 _GRAPH_JSON_FILENAME = "graph.json"
@@ -231,6 +232,17 @@ def render_graph_json(
     )
 
 
+def require_report_destination(path: Path, sourced_roots: Sequence[Path] = ()) -> None:
+    """Protect both the directory entry removed by unlink and a write's target."""
+    for directory in {path.parent.resolve(), path.resolve().parent}:
+        source = next(
+            (root for root in sourced_roots if directory.is_relative_to(root)), None
+        )
+        problem = pulled_bundle_problem(source or directory, sourced=source is not None)
+        if problem:
+            raise GraphReportError(problem.message)
+
+
 def apply_graph_report_output_file(
     path: Path,
     *,
@@ -246,6 +258,7 @@ def apply_graph_report_output_file(
     A leftover symlink whose target is a bundle file is therefore refused
     before ``write_text`` or ``unlink`` can follow it.
 
+    A sibling pull lock protects its entire tree even without forbidden_roots.
     Pass ``text`` to write UTF-8, or ``unlink=True`` to delete. Exactly one
     of those is required. A missing unlink target is a no-op. Raises
     :class:`GraphReportError` when the resolved location is not allowed.
@@ -259,6 +272,7 @@ def apply_graph_report_output_file(
         raise GraphReportError("path must be a pathlib.Path")
     if unlink and not path.is_symlink() and not path.exists():
         return path
+    require_report_destination(path)
     resolved = _require_safe_output_file_path(path, output_dir, forbidden_roots)
     if unlink:
         path.unlink()
@@ -292,6 +306,7 @@ def write_bundle_graph_artifacts(
     dest = root / slug
     report_path = dest / _REPORT_FILENAME
     graph_json_path = dest / _GRAPH_JSON_FILENAME
+    require_report_destination(graph_json_path)
     apply_graph_report_output_file(
         report_path, output_dir=root, forbidden_roots=forbidden_roots, text=markdown
     )

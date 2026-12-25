@@ -1,0 +1,213 @@
+"""Bundle content stays upstream-owned, including through library apply calls."""
+
+from pathlib import Path
+
+import pytest
+from git_upstream import GitUpstream
+from test_cli import _runner
+from test_pull import _snapshot
+
+from okf_core import (
+    DocumentChangeSafetyError,
+    GraphReportError,
+    apply_document_change,
+    apply_file_move,
+    apply_graph_report_output_file,
+    check_bundle_write_safety,
+    load_config,
+    plan_document_change,
+    plan_file_move,
+    write_bundle_graph_artifacts,
+)
+from okf_core.cli import cli
+from okf_core.graph_report_run import clean_stale_graph_report_artifacts
+
+_CONFIG = """[bundles.default]
+bundle_root = "gold"
+stable_id_field = "uid"
+okf_cache_dir = "../cache"
+enable_id_history = true
+"""
+_DRY_RUN = [
+    "move a.md sub/new.md",
+    "log-append hello",
+    "source-add a.md --resource https://example.org",
+    "stamp-generated a.md --by tool/1",
+    "stamp-verified a.md --by tool/1",
+    "stamp-status a.md --status stable",
+    "stamp-stale-after a.md --stale-after 2030-01-01",
+    "graph-repair",
+]
+
+
+@pytest.fixture
+def pulled(git_upstream: GitUpstream, monkeypatch: pytest.MonkeyPatch) -> Path:
+    project = git_upstream.path.parent
+    monkeypatch.chdir(project)
+    git_upstream.commit(
+        {
+            "a.md": "---\ntype: note\ntitle: Alpha Star\nuid: a\n---\nBeta Planet and [old](old.md).\n",
+            "sub/b.md": "---\ntype: note\ntitle: Beta Planet\nuid: b\nid_history: [old]\n---\n[Alpha](../a.md)\n",
+        },
+        "first",
+    )
+    Path("okf-core.toml").write_text(
+        _CONFIG + f'[bundles.default.source]\nurl = "{git_upstream.url}"\n'
+    )
+    result = _runner().invoke(cli, ["pull"])
+    assert result.exit_code == 0, result.output
+    return project / "gold"
+
+
+@pytest.mark.parametrize(
+    "command",
+    _DRY_RUN
+    + [
+        "index --recurse",
+        "index --quiet",
+        "stable-id a --force --write",
+        "unlinked-mentions --apply",
+        "graph-report --output gold/out",
+    ],
+)
+def test_cli_refuses_before_writing(pulled: Path, command: str) -> None:
+    before = _snapshot(pulled)
+    lock = Path("gold.okf.lock").read_bytes()
+    result = _runner().invoke(cli, command.split())
+    assert result.exit_code != 0
+    assert "pulled bundle" in result.stderr and "upstream" in result.stderr
+    assert _snapshot(pulled) == before
+    assert Path("gold.okf.lock").read_bytes() == lock
+
+
+@pytest.mark.parametrize(
+    "command",
+    [cmd + " --dry-run" for cmd in _DRY_RUN]
+    + [
+        "stable-id a",
+        "unlinked-mentions",
+        "search Alpha",
+        "scan",
+        "graph-report --output out",
+    ],
+)
+def test_preview_and_reads(pulled: Path, command: str) -> None:
+    before = _snapshot(pulled)
+    result = _runner().invoke(cli, command.split())
+    assert result.exit_code == 0, result.output
+    assert _snapshot(pulled) == before
+
+
+def test_validate_still_runs(pulled: Path) -> None:
+    before = _snapshot(pulled)
+    result = _runner().invoke(cli, ["validate"])
+    assert result.exit_code == 0
+    assert "Validated bundle" in result.stderr
+    assert _snapshot(pulled) == before
+
+
+@pytest.mark.parametrize("source", [False, True])
+@pytest.mark.parametrize("lock", [False, True])
+@pytest.mark.parametrize("move", [False, True])
+def test_apply_checks_current_ownership(
+    tmp_path: Path, source: bool, lock: bool, move: bool
+) -> None:
+    root = tmp_path / "gold"
+    root.mkdir()
+    note = root / "a.md"
+    note.write_text("original")
+    config = tmp_path / "okf-core.toml"
+    config.write_text(_CONFIG)
+    local = load_config(config).bundles["default"]
+    change = plan_document_change(local, note, "edited")
+    relocation = plan_file_move(local, note, "sub/new.md")
+    if lock:
+        (tmp_path / "gold.okf.lock").write_text("unreadable lock")
+    if source:
+        config.write_text(_CONFIG + '[bundles.default.source]\nurl = "upstream"\n')
+    bundle = load_config(config).bundles["default"]
+
+    def apply() -> None:
+        if move:
+            apply_file_move(bundle, relocation)
+        else:
+            apply_document_change(bundle, change)
+
+    before = _snapshot(root)
+    assert (check_bundle_write_safety(bundle) is not None) == (source or lock)
+    if source or lock:
+        with pytest.raises(DocumentChangeSafetyError, match="upstream"):
+            apply()
+        assert _snapshot(root) == before
+    else:
+        apply()
+        assert _snapshot(root) != before
+
+
+@pytest.mark.parametrize("unlink", [False, True])
+def test_report_file_respects_lock_without_config(pulled: Path, unlink: bool) -> None:
+    before = _snapshot(pulled)
+    with pytest.raises(GraphReportError, match="upstream"):
+        apply_graph_report_output_file(
+            pulled / "sub/b.md",
+            output_dir=pulled,
+            unlink=unlink,
+            text=None if unlink else "overwrite",
+        )
+    assert _snapshot(pulled) == before
+
+
+def test_report_pair_checks_second_path_before_first_write(pulled: Path) -> None:
+    dest = pulled.parent / "out/default"
+    dest.mkdir(parents=True)
+    (dest / "graph.json").symlink_to(pulled / "a.md")
+    with pytest.raises(GraphReportError, match="upstream"):
+        write_bundle_graph_artifacts(
+            dest.parent, "default", report_markdown="new", graph_json="{}"
+        )
+    assert not (dest / "GRAPH_REPORT.md").exists()
+
+
+def test_cleanup_checks_all_files_before_unlink(pulled: Path) -> None:
+    summary = pulled.parent / "SUMMARY.md"
+    summary.write_text("keep")
+    (pulled / "graph.json").write_text("{}")
+    with pytest.raises(GraphReportError, match="upstream"):
+        clean_stale_graph_report_artifacts(pulled.parent)
+    assert summary.read_text() == "keep"
+    assert (pulled / "graph.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("marker", ["source", "lock"])
+def test_report_checks_future_destination_before_cleanup(
+    pulled: Path, marker: str
+) -> None:
+    if marker == "source":
+        Path("gold.okf.lock").unlink()
+    else:
+        Path("okf-core.toml").write_text(_CONFIG)
+    output = Path("out")
+    output.mkdir()
+    summary = output / "SUMMARY.md"
+    summary.write_text("keep")
+    (output / "default").symlink_to(pulled, target_is_directory=True)
+    result = _runner().invoke(cli, ["graph-report", "--output", "out"])
+    assert result.exit_code == 2
+    assert "upstream" in result.stderr
+    assert summary.read_text() == "keep"
+
+
+@pytest.mark.parametrize("source", [False, True])
+@pytest.mark.parametrize("lock", [False, True])
+def test_preview_checks_version_independently(
+    pulled: Path, source: bool, lock: bool
+) -> None:
+    if not source:
+        Path("okf-core.toml").write_text(_CONFIG)
+    if not lock:
+        Path("gold.okf.lock").unlink()
+    bundle = load_config().bundles["default"]
+    assert check_bundle_write_safety(bundle, preview=True) is None
+    (pulled / "index.md").write_text('---\nokf_version: "9.9"\n---\n')
+    problem = check_bundle_write_safety(bundle, preview=True)
+    assert problem is not None and "unsupported" in problem.message

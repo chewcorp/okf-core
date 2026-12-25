@@ -72,7 +72,7 @@ from okf_core.patching import (
 from okf_core.pull import PullError, pull_bundle
 from okf_core.repair import plan_graph_repair, repair_graph
 from okf_core.serve import ServeError, create_server, serve_until_stopped
-from okf_core.write_safety import check_bundle_write_safety
+from okf_core.write_safety import check_bundle_write_safety, pulled_bundle_problem
 
 
 class _Encoder(json.JSONEncoder):
@@ -86,7 +86,9 @@ class _Encoder(json.JSONEncoder):
         return super().default(obj)
 
 
-def _load(config_path: str | None, bundle_name: str) -> tuple[Any, Any]:
+def _load(
+    config_path: str | None, bundle_name: str, *, writing: bool = False
+) -> tuple[Any, Any]:
     cfg = load_config(config_path=config_path)
     if bundle_name not in cfg.bundles:
         available = ", ".join(cfg.bundles) or "(none)"
@@ -95,7 +97,14 @@ def _load(config_path: str | None, bundle_name: str) -> tuple[Any, Any]:
             err=True,
         )
         sys.exit(2)
-    return cfg, cfg.bundles[bundle_name]
+    bundle = cfg.bundles[bundle_name]
+    if writing:
+        problem = pulled_bundle_problem(
+            bundle.bundle_root, sourced=bundle.source is not None
+        )
+        if problem:
+            raise click.ClickException(problem.message)
+    return cfg, bundle
 
 
 def _reserved_files_in_directory(directory: Path, bundle: Any) -> list[dict[str, str]]:
@@ -747,8 +756,10 @@ def unlinked_mentions_cmd(
     applies every discovered suggestion. Re-applying an already-written
     suggestion is a no-op: a link to the same target already present in the
     section is never duplicated.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=apply_selected)
     try:
         mentions = find_unlinked_mentions(bundle, refresh=not no_refresh)
     except SearchConfigError as exc:
@@ -1090,7 +1101,7 @@ def graph_report_cmd(
     it is a strict descendant of the output directory and not equal to or
     inside a configured bundle root or fleeting/. A leftover SUMMARY.md or
     <slug>/GRAPH_REPORT.md symlink into a bundle is therefore refused
-    rather than followed.
+    rather than followed. Keep report output outside pulled copies.
     """
     cfg = load_config(config_path=config_path)
 
@@ -1185,7 +1196,10 @@ def stable_id_cmd(
     force: bool,
     write: bool,
 ) -> None:
-    """Retrieve, generate, or write a stable ID for a concept."""
+    """Retrieve, generate, or write a stable ID for a concept.
+
+    Pulled bundles are read-only. Make changes upstream.
+    """
     import uuid
 
     if concept_id is None:
@@ -1196,7 +1210,7 @@ def stable_id_cmd(
         click.echo(str(uuid.uuid4()))
         return
 
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=write)
 
     if bundle.stable_id_field is None:
         click.echo(
@@ -1301,8 +1315,10 @@ def move_cmd(
     bundle root, or absolute paths that resolve inside it. DEST must be a
     full path ending in a valid concept path; there is no shell-``mv``-style
     "move into a directory" shorthand.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     try:
         if dry_run:
@@ -1416,8 +1432,10 @@ def log_append_cmd(
     other entry untouched -- the caller never reads or parses log.md
     itself. Unlike `okf move`'s log entries, appended entries are never
     deduplicated: repeating the same CONTENT records it again.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     parsed_date: datetime.date | None = None
     if date_str is not None:
@@ -1576,8 +1594,10 @@ def source_add_cmd(
     in the list is a no-op -- the existing entry is left completely
     untouched rather than merged. Every other frontmatter key, including
     the top-level `usage_window` sibling, is left untouched.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
     last_modified = _parsed_last_modified(last_modified_str)
     source = _source_entry_from_options(
         resource, source_id, title, author, usage_count, last_modified
@@ -1682,8 +1702,10 @@ def stamp_generated_cmd(
     current content was produced. `--by` and `--at` are validated before
     any file is touched; setting `generated` to a value that already
     matches the document's current value is a no-op.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     try:
         if dry_run:
@@ -1760,8 +1782,10 @@ def stamp_verified_cmd(
     an existing bare-mapping value is not rewritten into list form just to
     canonicalize it. A genuinely new event is appended, and the field is
     always written back as a list from that point on.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     try:
         if dry_run:
@@ -1823,8 +1847,10 @@ def stamp_status_cmd(
     """Set PATH's top-level `status` lifecycle field (OKF v0.2 §5.4).
 
     Setting `status` to its already-current value is a no-op.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     try:
         if dry_run:
@@ -1884,8 +1910,10 @@ def stamp_stale_after_cmd(
     """Set PATH's top-level `stale_after` lifecycle field (OKF v0.2 §5.5).
 
     Setting `stale_after` to its already-current value is a no-op.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     try:
         if dry_run:
@@ -1962,8 +1990,10 @@ def graph_repair_cmd(
     If history can't resolve the link, ask configured plugins via
     okf_fetch_moved_concept_path, then check the bundle's root log.md.
     Unresolved links are reported and do not affect the exit code.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
-    _, bundle = _load(config_path, bundle_name)
+    _, bundle = _load(config_path, bundle_name, writing=not dry_run)
 
     try:
         if dry_run:
@@ -2139,7 +2169,7 @@ def pull(config_path: str | None, bundle_name: str) -> None:
     """Fetch a sourced bundle and lock its Git commit.
 
     Use a dedicated, initially empty bundle root. A new commit or subpath
-    replaces the local copy, including local edits.
+    replaces the local copy, including local edits. Make changes upstream.
     """
     cfg, bundle = _load(config_path, bundle_name)
     try:
@@ -2313,7 +2343,7 @@ def serve_cmd(
     "--quiet",
     "-q",
     is_flag=True,
-    help="Suppress command output and summary (does not suppress configuration/load errors).",
+    help="Suppress command output and summary (still reports configuration/load errors and pulled bundle refusals).",
 )
 @click.option(
     "--recurse",
@@ -2334,6 +2364,8 @@ def index_cmd(
     directory and nested subdirectories, only where concepts exist. Subdirectories
     that do not contain any concepts directly or recursively are considered
     non-concept-bearing and are skipped.
+
+    Pulled bundles are read-only. Make changes upstream.
     """
     config, bundle = _load(config_path, bundle_name)
     target_dir = (
@@ -2352,6 +2384,8 @@ def index_cmd(
     write_safety_problem = check_bundle_write_safety(bundle)
     if write_safety_problem is not None:
         index_path = target_dir / "index.md"
+        if quiet and bundle.bundle_root.is_relative_to(write_safety_problem.path):
+            click.echo(write_safety_problem.message, err=True)
         if not quiet:
             result = {
                 "path": str(index_path),
