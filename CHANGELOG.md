@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Set `enable_id_history = true` on a bundle to let `okf graph-repair` repair links from notes’ `id_history` lists without a cache. (CCP-265)
 - `get_hook_manager` discovers installed `okf` entry points. Set `OKF_DISABLE_PLUGINS=1` to skip both installed and configured hooks. (CCP-266)
 - `okf pull --bundle NAME` copies a configured Git source into the bundle root and pins the fetched commit in a sibling lock file. (CCP-1437)
 - Cached scans keep the last known path and earlier paths for each stable ID when the bundle sets `stable_id_field`. (CCP-273)

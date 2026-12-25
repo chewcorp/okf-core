@@ -33,6 +33,7 @@ class ConceptManifestEntry:
     sha256: str
     frontmatter: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     stable_id: str | None = None
+    _id_history: tuple[str, ...] = field(default=(), repr=False, compare=False)
     _content_cache: str | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -271,11 +272,22 @@ def _scan_concept_path(
         size=len(content),
         sha256=sha256(content).hexdigest(),
         frontmatter=_freeze_value(document.frontmatter),
+        _id_history=(
+            _id_history(document.frontmatter) if bundle.enable_id_history else ()
+        ),
         stable_id=stable_id,
     )
     object.__setattr__(entry, "_content_cache", markdown)
     object.__setattr__(entry, "_body_cache", document.body)
     return entry, problem
+
+
+def _id_history(frontmatter: Mapping[str, Any]) -> tuple[str, ...]:
+    """Check YAML types before freezing converts native dates to strings."""
+    history = frontmatter.get("id_history")
+    if isinstance(history, list) and all(isinstance(old, str) for old in history):
+        return tuple(history)
+    return ()
 
 
 def _freeze_value(value: Any) -> Any:

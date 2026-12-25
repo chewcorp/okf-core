@@ -407,6 +407,13 @@ class SqliteCachePlugin:
                 except json.JSONDecodeError:
                     return None
 
+                # JSON stores YAML sets and lists alike. Let this scan parse
+                # potential claims so a cached set cannot authorize a rewrite.
+                if bundle.enable_id_history and isinstance(
+                    frontmatter.get("id_history"), list
+                ):
+                    return None
+
                 # Re-derive stable_id from the cached frontmatter using the
                 # current bundle config so that changing stable_id_field takes
                 # effect without requiring a cache flush.

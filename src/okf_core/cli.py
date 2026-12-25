@@ -56,7 +56,7 @@ from okf_core import (
 from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_append, plan_log_append
 from okf_core.moves import move_concept, plan_move_concept
-from okf_core.orientation import ORIENTATION_GUIDE, plugin_notice
+from okf_core.orientation import ORIENTATION_GUIDE, id_history_notice, plugin_notice
 from okf_core.patching import (
     plan_source_upsert,
     plan_stamp_generated,
@@ -268,6 +268,14 @@ class _OkfCommand(click.Command):
 
     def format_epilog(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         super().format_epilog(ctx, formatter)
+        if self.name == "graph-repair" and (
+            notice := id_history_notice(
+                ctx.params.get("config_path"), ctx.params.get("bundle_name", "default")
+            )
+        ):
+            formatter.write_paragraph()
+            with formatter.indentation():
+                formatter.write_text(notice)
         if notice := plugin_notice():
             formatter.write_paragraph()
             with formatter.indentation():
@@ -1923,6 +1931,7 @@ def stamp_stale_after_cmd(
 @click.option(
     "--config",
     "config_path",
+    is_eager=True,
     default=None,
     metavar="PATH",
     help="Path to okf-core.toml (default: search upward from cwd).",
@@ -1930,6 +1939,7 @@ def stamp_stale_after_cmd(
 @click.option(
     "--bundle",
     "bundle_name",
+    is_eager=True,
     default="default",
     show_default=True,
     metavar="NAME",
@@ -2198,6 +2208,8 @@ def _source_listing(bundle: BundleConfig) -> dict[str, str | None] | None:
 def orient_cmd() -> None:
     """Show essential onboarding guidance and discovery pointers."""
     click.echo(ORIENTATION_GUIDE)
+    if notice := id_history_notice():
+        click.echo(notice)
     if notice := plugin_notice():
         click.echo(notice)
 

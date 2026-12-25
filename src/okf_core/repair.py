@@ -17,6 +17,7 @@ from okf_core.graph import (
     build_bundle_graph,
     extract_markdown_links,
 )
+from okf_core.hooks import hookimpl
 from okf_core.index import bundle_declared_okf_version
 from okf_core.manifest import BundleManifest, scan_bundle
 from okf_core.patching import (
@@ -104,19 +105,46 @@ def _validate_hook_path(
     return candidate
 
 
+class _IdHistoryResolver:
+    """Index exact former concept IDs from the repair scan, once per plan."""
+
+    def __init__(self, manifest: BundleManifest) -> None:
+        self.claims: dict[str, set[Path]] = {}
+        for entry in manifest.concepts:
+            for old in entry._id_history:
+                self.claims.setdefault(old, set()).add(entry.path)
+
+    @hookimpl(tryfirst=True)
+    def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
+        """Only one distinct claimant can own a former, unused ID."""
+        paths = self.claims.get(dead_concept_id)
+        if not paths or len(paths) != 1:
+            return None
+        return next(iter(paths))
+
+
 class _MovePathLookup:
     def __init__(
         self, bundle: BundleConfig, manifest: BundleManifest, pm: OkfPluginManager
     ) -> None:
         self.bundle = bundle
         self.history = pm.stable_id_move_resolver
+        # Separate stages so external tryfirst/trylast hooks cannot tie a
+        # built-in on priority. Keep the original dispatch when opted out.
+        separate: list[object] = [] if self.history is None else [self.history]
+        self.ids = _IdHistoryResolver(manifest) if bundle.enable_id_history else None
+        self.log = pm.log_move_resolver if self.ids is not None else None
+        if self.ids is not None:
+            pm.register(self.ids)
+            separate.append(self.ids)
+        if self.log is not None:
+            separate.append(self.log)
         self.other_resolvers = pm.subset_hook_caller(
-            "okf_fetch_moved_concept_path",
-            remove_plugins=[] if self.history is None else [self.history],
+            "okf_fetch_moved_concept_path", remove_plugins=separate
         )
-        self.legacy = self.history is not None and _uses_bundle_root_fallback(
-            bundle_declared_okf_version(bundle)
-        )
+        self.legacy = (
+            self.history is not None or self.ids is not None
+        ) and _uses_bundle_root_fallback(bundle_declared_okf_version(bundle))
         self.entries = {entry.concept_id: entry for entry in manifest.concepts}
         self.history_paths: dict[tuple[str, str], Path | None] = {}
         self.fallback_paths: dict[str, Path | None] = {}
@@ -125,11 +153,27 @@ class _MovePathLookup:
         path = self._history_path(link, dead_id)
         if path is not None:
             return path
+        if self.ids is not None and dead_id in self.ids.claims:
+            if link.target_path.exists() or not self._is_body_link(link):
+                return None
+            if self.legacy and (alternate := self._legacy_root_id(link)):
+                # A root claim can contradict the sibling claim, but cannot
+                # prove this particular href ever used the root fallback.
+                owners = self.ids.claims.get(alternate)
+                if owners and owners != self.ids.claims[dead_id]:
+                    return None
         if dead_id not in self.fallback_paths:
-            self.fallback_paths[dead_id] = self.other_resolvers(
-                dead_concept_id=dead_id, bundle=self.bundle
-            )
+            self.fallback_paths[dead_id] = self._fallback(dead_id)
         return self.fallback_paths[dead_id]
+
+    def _fallback(self, dead_id: str) -> Path | None:
+        if self.ids is not None and dead_id in self.ids.claims:
+            # A disputed claim stops weaker resolvers from picking a winner.
+            return self.ids.okf_fetch_moved_concept_path(dead_id)
+        path = self.other_resolvers(dead_concept_id=dead_id, bundle=self.bundle)
+        if path is None and self.log is not None:
+            return self.log.okf_fetch_moved_concept_path(dead_id, self.bundle)
+        return path
 
     def _history_path(self, link: ConceptLink, dead_id: str) -> Path | None:
         if (
@@ -175,6 +219,8 @@ def plan_graph_repair(bundle: BundleConfig) -> RepairPreparation:
     ``okf_fetch_moved_concept_path`` hook (once per distinct dead concept ID)
     whether its former target moved. With a usable cache and a configured
     stable ID field, cached history is checked first for Markdown body links.
+    With enable_id_history, a unique former ID from the same scan takes
+    precedence over external plugins and log.md. Conflicts stay unresolved.
     Unresolved links are reported when the link has no concept-id-shaped target
     (``"not-concept-shaped"``); no plugin implements the hook at all
     (``"no-plugin-registered"``); a plugin is registered but returned None
@@ -214,8 +260,8 @@ def plan_graph_repair(bundle: BundleConfig) -> RepairPreparation:
         )
 
     pm = get_hook_manager(bundle)
-    hook_has_impls = bool(pm.hook.okf_fetch_moved_concept_path.get_hookimpls())
     lookup = _MovePathLookup(bundle, manifest, pm)
+    hook_has_impls = bool(pm.hook.okf_fetch_moved_concept_path.get_hookimpls())
     rewrites_by_file: dict[Path, dict[str, LinkRewrite]] = {}
     # Keyed by (path, href) like rewrites_by_file, but a list: a single href
     # can occur more than once in one file (e.g. two separate [text](dead.md)
