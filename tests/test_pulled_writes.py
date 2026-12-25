@@ -1,5 +1,7 @@
 """Bundle content stays upstream-owned, including through library apply calls."""
 
+import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -7,18 +9,7 @@ from git_upstream import GitUpstream
 from test_cli import _runner
 from test_pull import _snapshot
 
-from okf_core import (
-    DocumentChangeSafetyError,
-    GraphReportError,
-    apply_document_change,
-    apply_file_move,
-    apply_graph_report_output_file,
-    check_bundle_write_safety,
-    load_config,
-    plan_document_change,
-    plan_file_move,
-    write_bundle_graph_artifacts,
-)
+import okf_core as okf
 from okf_core.cli import cli
 from okf_core.graph_report_run import clean_stale_graph_report_artifacts
 
@@ -71,13 +62,11 @@ def pulled(git_upstream: GitUpstream, monkeypatch: pytest.MonkeyPatch) -> Path:
     ],
 )
 def test_cli_refuses_before_writing(pulled: Path, command: str) -> None:
-    before = _snapshot(pulled)
-    lock = Path("gold.okf.lock").read_bytes()
+    before = _snapshot(pulled.parent)
     result = _runner().invoke(cli, command.split())
     assert result.exit_code != 0
     assert "pulled bundle" in result.stderr and "upstream" in result.stderr
-    assert _snapshot(pulled) == before
-    assert Path("gold.okf.lock").read_bytes() == lock
+    assert _snapshot(pulled.parent) == before
 
 
 @pytest.mark.parametrize(
@@ -120,6 +109,7 @@ def single_marker(pulled: Path, request: pytest.FixtureRequest) -> Path:
         "move note.md renamed.md",
         "index --recurse",
         "index --directory gold/missing",
+        "index --recurse --quiet",
         "graph-repair",
         "unlinked-mentions --apply",
     ],
@@ -141,6 +131,12 @@ def test_parent_checks_all_targets(single_marker: Path, command: str) -> None:
     result = _runner().invoke(cli, command.split() + ["--bundle", "local"])
     assert result.exit_code == 1 and "upstream" in result.stderr, result.output
     assert _snapshot(pulled.parent) == before
+    if "--quiet" in command:
+        assert not result.stdout
+    elif command.startswith("index"):
+        output = json.loads(result.stdout)
+        status = output[0] if "--recurse" in command else output
+        assert status["entries"] == 0 and "upstream" in status["problems"][0]["message"]
 
 
 def test_default_report_hint(pulled: Path) -> None:
@@ -162,37 +158,32 @@ def test_apply_checks_current_ownership(
     note.write_text("original")
     config = tmp_path / "okf-core.toml"
     config.write_text(_CONFIG)
-    local = load_config(config).bundles["default"]
-    change = plan_document_change(local, note, "edited")
-    relocation = plan_file_move(local, note, "sub/new.md")
+    local = okf.load_config(config).bundles["default"]
+    change = okf.plan_document_change(local, note, "edited")
+    relocation = okf.plan_file_move(local, note, "sub/new.md")
     if lock:
         (tmp_path / "gold.okf.lock").write_text("unreadable lock")
     if source:
         config.write_text(_CONFIG + '[bundles.default.source]\nurl = "upstream"\n')
-    bundle = load_config(config).bundles["default"]
-
-    def apply() -> None:
-        if move:
-            apply_file_move(bundle, relocation)
-        else:
-            apply_document_change(bundle, change)
+    bundle = okf.load_config(config).bundles["default"]
 
     before = _snapshot(root)
-    assert (check_bundle_write_safety(bundle) is not None) == (source or lock)
-    if source or lock:
-        with pytest.raises(DocumentChangeSafetyError, match="upstream"):
-            apply()
-        assert _snapshot(root) == before
-    else:
-        apply()
-        assert _snapshot(root) != before
+    protected = source or lock
+    assert (okf.check_bundle_write_safety(bundle) is not None) == protected
+    refusal = pytest.raises(okf.DocumentChangeSafetyError, match="upstream")
+    with refusal if protected else nullcontext():
+        if move:
+            okf.apply_file_move(bundle, relocation)
+        else:
+            okf.apply_document_change(bundle, change)
+    assert (_snapshot(root) == before) == protected
 
 
 @pytest.mark.parametrize("unlink", [False, True])
 def test_report_file_respects_lock_without_config(pulled: Path, unlink: bool) -> None:
     before = _snapshot(pulled)
-    with pytest.raises(GraphReportError, match="upstream"):
-        apply_graph_report_output_file(
+    with pytest.raises(okf.GraphReportError, match="upstream"):
+        okf.apply_graph_report_output_file(
             pulled / "sub/b.md",
             output_dir=pulled,
             unlink=unlink,
@@ -205,8 +196,8 @@ def test_report_pair_checks_second_path_before_first_write(pulled: Path) -> None
     dest = pulled.parent / "out/default"
     dest.mkdir(parents=True)
     (dest / "graph.json").symlink_to(pulled / "a.md")
-    with pytest.raises(GraphReportError, match="upstream"):
-        write_bundle_graph_artifacts(
+    with pytest.raises(okf.GraphReportError, match="upstream"):
+        okf.write_bundle_graph_artifacts(
             dest.parent, "default", report_markdown="new", graph_json="{}"
         )
     assert not (dest / "GRAPH_REPORT.md").exists()
@@ -216,7 +207,7 @@ def test_cleanup_checks_all_files_before_unlink(pulled: Path) -> None:
     summary = pulled.parent / "SUMMARY.md"
     summary.write_text("keep")
     (pulled / "graph.json").write_text("{}")
-    with pytest.raises(GraphReportError, match="upstream"):
+    with pytest.raises(okf.GraphReportError, match="upstream"):
         clean_stale_graph_report_artifacts(pulled.parent)
     assert summary.read_text() == "keep"
     assert (pulled / "graph.json").read_text() == "{}"
@@ -243,8 +234,8 @@ def test_preview_checks_version_independently(
         Path("okf-core.toml").write_text(_CONFIG)
     if not lock:
         Path("gold.okf.lock").unlink()
-    bundle = load_config().bundles["default"]
-    assert check_bundle_write_safety(bundle, preview=True) is None
+    bundle = okf.load_config().bundles["default"]
+    assert okf.check_bundle_write_safety(bundle, preview=True) is None
     (pulled / "index.md").write_text('---\nokf_version: "9.9"\n---\n')
-    problem = check_bundle_write_safety(bundle, preview=True)
+    problem = okf.check_bundle_write_safety(bundle, preview=True)
     assert problem is not None and "unsupported" in problem.message

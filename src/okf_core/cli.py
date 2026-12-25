@@ -15,6 +15,7 @@ from okf_core import (
     DEFAULT_LINK_SUGGESTION_HEADING,
     DEFAULT_LINK_SUGGESTION_HEADING_LEVEL,
     BundleConfig,
+    BundleWriteSafetyProblem,
     CacheMigrationError,
     CacheSchemaStatus,
     ConceptManifestEntry,
@@ -53,7 +54,6 @@ from okf_core import (
     serialize_concept_document,
     validate_bundle,
 )
-from okf_core.change_envelope import require_writable_targets
 from okf_core.index import render_root_index_preserving_frontmatter
 from okf_core.logs import log_append, plan_log_append
 from okf_core.moves import move_concept, plan_move_concept
@@ -2372,10 +2372,13 @@ def index_cmd(
         )
         sys.exit(2)
 
-    write_safety_problem = check_bundle_write_safety(bundle)
-    if write_safety_problem is not None:
-        index_path = target_dir / "index.md"
-        if quiet and bundle.bundle_root.is_relative_to(write_safety_problem.path):
+    def check_target(
+        folder: Path, write_safety_problem: BundleWriteSafetyProblem | None
+    ) -> None:
+        if write_safety_problem is None:
+            return
+        index_path = folder / "index.md"
+        if quiet and folder.is_relative_to(write_safety_problem.path):
             click.echo(write_safety_problem.message, err=True)
         if not quiet:
             result = {
@@ -2394,6 +2397,7 @@ def index_cmd(
             click.echo(write_safety_problem.message, err=True)
         sys.exit(1)
 
+    check_target(target_dir, check_bundle_write_safety(bundle))
     manifest = scan_bundle(bundle)
 
     resolved_bundle_root = bundle.bundle_root.resolve()
@@ -2411,10 +2415,8 @@ def index_cmd(
     else:
         dirs_to_index = [resolved_target_dir]
 
-    try:
-        require_writable_targets(bundle, *(d / "index.md" for d in dirs_to_index))
-    except DocumentChangeError as exc:
-        raise click.ClickException(str(exc)) from exc
+    for d in dirs_to_index:
+        check_target(d, pulled_bundle_problem(d, bundle.sourced_roots))
 
     problems_resolved = []
     for p in manifest.problems:
@@ -2444,8 +2446,7 @@ def index_cmd(
         )
         results.append(dir_result)
 
-        if _index_result_has_problems(dir_result):
-            has_any_problems = True
+        has_any_problems |= _index_result_has_problems(dir_result)
 
         if not quiet:
             _echo_index_result(bundle, d, dir_result, recurse=recurse)
