@@ -111,13 +111,8 @@ class _IdHistoryResolver:
     def __init__(self, manifest: BundleManifest) -> None:
         self.claims: dict[str, set[Path]] = {}
         for entry in manifest.concepts:
-            history = entry.frontmatter.get("id_history")
-            # The manifest freezes YAML lists as tuples.
-            if isinstance(history, (tuple, list)) and all(
-                isinstance(old, str) for old in history
-            ):
-                for old in history:
-                    self.claims.setdefault(old, set()).add(entry.path)
+            for old in entry._id_history:
+                self.claims.setdefault(old, set()).add(entry.path)
 
     @hookimpl(tryfirst=True)
     def okf_fetch_moved_concept_path(self, dead_concept_id: str) -> Path | None:
@@ -147,23 +142,26 @@ class _MovePathLookup:
         self.other_resolvers = pm.subset_hook_caller(
             "okf_fetch_moved_concept_path", remove_plugins=separate
         )
-        self.legacy = self.history is not None and _uses_bundle_root_fallback(
-            bundle_declared_okf_version(bundle)
-        )
+        self.legacy = (
+            self.history is not None or self.ids is not None
+        ) and _uses_bundle_root_fallback(bundle_declared_okf_version(bundle))
         self.entries = {entry.concept_id: entry for entry in manifest.concepts}
         self.history_paths: dict[tuple[str, str], Path | None] = {}
         self.fallback_paths: dict[str, Path | None] = {}
 
     def find(self, link: ConceptLink, dead_id: str) -> Path | None:
-        if (
-            self.ids is not None
-            and dead_id in self.ids.claims
-            and (dead_id in self.entries or link.target_path.exists())
-        ):
-            return None
         path = self._history_path(link, dead_id)
         if path is not None:
             return path
+        if self.ids is not None and dead_id in self.ids.claims:
+            if link.target_path.exists() or not self._is_body_link(link):
+                return None
+            if self.legacy and (alternate := self._legacy_root_id(link)):
+                # A root claim can contradict the sibling claim, but cannot
+                # prove this particular href ever used the root fallback.
+                owners = self.ids.claims.get(alternate)
+                if owners and owners != self.ids.claims[dead_id]:
+                    return None
         if dead_id not in self.fallback_paths:
             self.fallback_paths[dead_id] = self._fallback(dead_id)
         return self.fallback_paths[dead_id]

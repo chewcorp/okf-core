@@ -268,7 +268,11 @@ class _OkfCommand(click.Command):
 
     def format_epilog(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         super().format_epilog(ctx, formatter)
-        if self.name == "graph-repair" and (notice := id_history_notice()):
+        if self.name == "graph-repair" and (
+            notice := id_history_notice(
+                ctx.params.get("config_path"), ctx.params.get("bundle_name", "default")
+            )
+        ):
             formatter.write_paragraph()
             with formatter.indentation():
                 formatter.write_text(notice)
@@ -1927,6 +1931,7 @@ def stamp_stale_after_cmd(
 @click.option(
     "--config",
     "config_path",
+    is_eager=True,
     default=None,
     metavar="PATH",
     help="Path to okf-core.toml (default: search upward from cwd).",
@@ -1934,6 +1939,7 @@ def stamp_stale_after_cmd(
 @click.option(
     "--bundle",
     "bundle_name",
+    is_eager=True,
     default="default",
     show_default=True,
     metavar="NAME",

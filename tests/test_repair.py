@@ -833,3 +833,88 @@ def test_cached_history_preserves_list_requirement(
     assert not scan_bundle(bundle).problems
     enabled = bundle.model_copy(update={"enable_id_history": True})
     assert bool(plan_graph_repair(enabled).resolved_links) == (history == "[old]")
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize(
+    "value,valid",
+    [("2026-12-25", False), ('"2026-12-25"', True), ("2026-12-25T01:00:00Z", False)],
+)
+def test_history_checks_types_before_freezing(
+    tmp_path: Path, cached: bool, value: str, valid: bool
+) -> None:
+    bundle = _bundle(tmp_path).model_copy(
+        update={
+            "enable_id_history": True,
+            "okf_cache_dir": tmp_path / "cache" if cached else None,
+        }
+    )
+    _write(tmp_path / "new.md", f"---\ntype: Note\nid_history: [old, {value}]\n---\n")
+    source = tmp_path / "source.md"
+    _write(source, "[Old](old.md)\n")
+    if cached:
+        assert not scan_bundle(bundle).problems
+    assert bool(repair_graph(bundle).resolved_links) == valid
+    assert source.read_text() == ("[Old](new.md)\n" if valid else "[Old](old.md)\n")
+
+
+@pytest.mark.parametrize("field_first", [True, False])
+def test_history_only_repairs_body_occurrences(
+    tmp_path: Path, field_first: bool
+) -> None:
+    bundle = _bundle(tmp_path).model_copy(update={"enable_id_history": True})
+    _write(tmp_path / "new.md", "---\ntype: Note\nid_history: [old]\n---\n")
+    field, body = tmp_path / "a.md", tmp_path / "b.md"
+    if not field_first:
+        field, body = body, field
+    original = "---\ntype: Note\nsuperseded_by: old.md\n---\n"
+    _write(field, original)
+    _write(body, "[](old.md)\n")
+    result = repair_graph(bundle)
+    assert result.updated_files == (body,)
+    assert [item.link.source_path for item in result.unresolved_links] == [field]
+    assert field.read_text() == original
+    assert body.read_text() == "[](new.md)\n"
+
+
+@pytest.mark.parametrize("version", [None, "0.2", "0.3"])
+@pytest.mark.parametrize("root_claim", ["none", "same", "different"])
+def test_history_legacy_conflict(
+    tmp_path: Path, version: str | None, root_claim: str
+) -> None:
+    bundle = _bundle(tmp_path).model_copy(update={"enable_id_history": True})
+    if version:
+        _write(tmp_path / "index.md", f'---\nokf_version: "{version}"\n---\n')
+    history = "topics/old, old" if root_claim == "same" else "topics/old"
+    _write(
+        tmp_path / "topics/new.md", f"---\ntype: Note\nid_history: [{history}]\n---\n"
+    )
+    if root_claim == "different":
+        _write(tmp_path / "other.md", "---\ntype: Note\nid_history: [old]\n---\n")
+    source = tmp_path / "topics/source.md"
+    _write(source, "[Old](old.md)\n")
+    result = repair_graph(bundle)
+    conflict = version != "0.3" and root_claim == "different"
+    assert bool(result.unresolved_links) == conflict
+    assert source.read_text() == ("[Old](old.md)\n" if conflict else "[Old](new.md)\n")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_repair_help_selected_config_and_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write(
+        tmp_path / "okf-core.toml",
+        f"[bundles.default]\nenable_id_history={str(not enabled).lower()}\n",
+    )
+    _write(
+        tmp_path / "other.toml",
+        f"[bundles.default]\nenable_id_history=true\n[bundles.selected]\nenable_id_history={str(enabled).lower()}\n",
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["graph-repair", "--config", "other.toml", "--bundle", "selected", "--help"],
+    )
+    assert result.exit_code == 0
+    assert ("enable_id_history" in result.output) == enabled
