@@ -37,7 +37,7 @@ from okf_core.hooks import hookimpl
 
 @hookimpl
 def okf_fetch_search_results(bundle, query, limit, listing, lexical):
-    (bundle.bundle_root / "called").touch()
+    (bundle.bundle_root.parent / "called").touch()
     a, b = listing.concepts
     hit = SearchResult(b.concept_id, b.path, b.title, None, 0.5, (query,))
     if query == "blend":
@@ -122,7 +122,7 @@ def test_plugin_exception_propagates(config: Path) -> None:
 def test_fts_only_paths(config: Path, query: str, limit: int, refresh: bool) -> None:
     bundle = load_config(config).bundles["default"]
     assert not search_concepts(bundle, query, limit=limit, refresh=refresh).results
-    assert not (bundle.bundle_root / "called").exists()
+    assert not (bundle.bundle_root.parent / "called").exists()
     assert bool(search_concepts(bundle, "Alpha", refresh=False).results) == refresh
 
 
@@ -162,3 +162,22 @@ def test_cache_required_before_dispatch(config: Path) -> None:
     )
     with pytest.raises(SearchConfigError, match="okf_cache_dir"):
         search_concepts(bundle, "raise")
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_supplied_manifest_after_root_moves(
+    config: Path, monkeypatch: pytest.MonkeyPatch, disabled: bool
+) -> None:
+    bundle = (
+        load_config(config)
+        .bundles["default"]
+        .model_copy(update={"okf_cache_dir": config.parent / "external-cache"})
+    )
+    (bundle.bundle_root / "Alpha.md").write_text("---\ntype: note\n---\nempty")
+    manifest = scan_bundle(bundle)
+    assert "empty" in manifest.concepts[0].body
+    bundle.bundle_root.rename(config.parent / "moved")
+    if disabled:
+        monkeypatch.setenv("OKF_DISABLE_PLUGINS", "1")
+    hits = search_concepts(bundle, "empty", manifest=manifest).results
+    assert [hit.concept_id for hit in hits] == (["Alpha"] if disabled else [])

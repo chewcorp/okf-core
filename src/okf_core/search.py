@@ -103,7 +103,7 @@ def search_concepts(
     pm = None
     if refresh:
         root = bundle.bundle_root.resolve()
-        if root.is_dir():
+        if manifest is not None or root.is_dir():
             pm = get_hook_manager(bundle)
             if manifest is None:
                 manifest = _scan_with_hooks(bundle, root, pm)
