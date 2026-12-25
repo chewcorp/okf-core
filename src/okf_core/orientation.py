@@ -75,7 +75,7 @@ stable_id_field = "id"
 profile = "standard"
 ```
 
-A bundle’s optional `plugins` list runs Python code. Use only trusted configurations. See README.md for local hook plugins.
+A bundle’s optional `plugins` list runs Python code. Use only trusted configurations. Plugins can replace refreshed search results. See README.md for local hook plugins.
 
 A named bundle may declare an upstream with `[bundles.<name>.source]`. See README.md for the keys and rules. Loading the table does not fetch or pin.
 

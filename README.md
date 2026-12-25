@@ -169,6 +169,36 @@ If a plugin substitutes scan entries or resolved links, use a separate
 SQLite can answer a fetch before a plugin runs and can store the plugin's
 answer. Changing or removing a plugin does not invalidate existing rows.
 
+#### Search plugins
+
+For refreshed searches, `okf search` and `search_concepts()` call
+`okf_fetch_search_results(bundle, query, limit, listing, lexical)` with the
+original query and a `BundleListing` including content. The first answer wins.
+Return `None` to defer to the next plugin and ultimately FTS5. Return `[]` for
+no matches. For example, this module sorts lexical hits for “updates” by date.
+
+```python
+from okf_core.hooks import hookimpl
+
+@hookimpl
+def okf_fetch_search_results(query, lexical):
+    if query != "updates":
+        return None
+    return sorted(lexical(), key=lambda hit: hit.path.stat().st_mtime, reverse=True)
+```
+
+Call `lexical()` during the hook for the same limited FTS5 results without
+recursion. It refreshes the index once even if several plugins call it.
+Otherwise a plugin answer skips the FTS rebuild. The cache check and scan
+still run and listing problems remain in the output. Cached-only searches,
+zero limits and queries without word characters bypass the search hook.
+
+Return a sequence of `SearchResult` objects in rank order. Core takes the first
+`limit` hits and checks their field types, finite scores and exact listed ID
+and absolute path pairs. Each path must still name a file inside the bundle.
+Invalid answers raise `SearchConfigError` (CLI exit 2). Exceptions raised by
+plugins propagate. Similarity and link suggestions use their own queries.
+
 ### Bundle source
 
 A bundle may record where its contents come from with a `[bundles.<name>.source]` table. The table is bundle-level only: the same keys under `[defaults]` are rejected. Loading the table does not contact the network, fetch the upstream, or pin a commit. Only `okf pull` contacts the upstream. A branch or tag can move, so the lock records the exact commit fetched.
@@ -310,17 +340,17 @@ Each concept entry includes `concept_id`, `path`, `type`, `title`, `description`
 
 ### `okf search`
 
-Searches valid concept documents with local SQLite FTS5 lexical search:
+Searches valid concept documents with [search plugins](#search-plugins) or local SQLite FTS5:
 
 ```sh
 okf search QUERY [--config PATH] [--bundle NAME] [--limit N] [--no-refresh]
 ```
 
-Search requires bundle-level `okf_cache_dir` and reuses the existing `okf-cache.db` SQLite cache. It does not create a separate search database. By default the command refreshes the search index from the current bundle scan before querying; pass `--no-refresh` to search the current FTS rows only. `--no-refresh` does not create or rebuild the persistent `concept_fts` index: if that index has never been built it returns zero results rather than creating one. A missing cache file is still initialized at the current schema version.
+Search requires bundle-level `okf_cache_dir` and reuses the existing `okf-cache.db` SQLite cache. It does not create a separate search database. By default the built-in search refreshes the search index from the current bundle scan before querying; pass `--no-refresh` to search the current FTS rows only. `--no-refresh` does not create or rebuild the persistent `concept_fts` index: if that index has never been built it returns zero results rather than creating one. A missing cache file is still initialized at the current schema version.
 
 Output: `{"bundle": "...", "query": "...", "results": [...], "problems": [...]}`
 
-Each result includes `concept_id`, `path`, `title`, `description`, `score`, and `snippets`. Search covers title, description, configured `listing_fields`, and Markdown body text. Search is intended for scale support and seed discovery before context packing; `index.md`, `list-concepts`, and explicit context seeds remain the primary progressive-disclosure surfaces.
+Each result includes `concept_id`, `path`, `title`, `description`, `score`, and `snippets`. FTS5 covers title, description, configured `listing_fields`, and Markdown body text. Search is intended for scale support and seed discovery before context packing; `index.md`, `list-concepts`, and explicit context seeds remain the primary progressive-disclosure surfaces.
 
 Missing `okf_cache_dir`, config errors, unknown bundles, and invalid limits exit `2`. So does a cache database that cannot be opened, or whose schema is not current: a cache written by an older `okf-core` exits `2` with `cache schema version 0 requires migration to 4; run okf migrate-db` (see [`okf migrate-db`](#okf-migrate-db)), and one written by a newer `okf-core` exits `2` asking you to upgrade. Unlike `scan` or `graph`, search cannot run without the cache, so it fails rather than reporting `cache_problems`.
 
@@ -565,7 +595,7 @@ Ordinary commands never change the schema of an existing cache file. When the fi
 
 Output: `{"bundle": "...", "db_path": "...", "found_state": "...", "found_version": N, "current_version": N, "dry_run": false, "changed": true, "applied_versions": [...]}`. With `--dry-run`, a single `would_change` field replaces `changed` and `applied_versions`. `found_state` is one of `absent`, `uninitialized`, `current`, `outdated`, or `unsupported-newer`, and `found_version` is `null` when no file exists. One summary line goes to stderr.
 
-Exits `0` whether the cache was migrated, initialized, or was already current; `2` when the bundle has no `okf_cache_dir` (or on a config/usage error); `1` when the migration fails or the file was written by a newer `okf-core` than the one installed (a downgrade is not a migration -- upgrade `okf-core` instead). The FTS search index (`concept_fts`) is not part of the versioned schema and is not touched by `migrate-db`: `search` and `unlinked-mentions` rebuild it on their next refresh. (An unstamped cache file from an older `okf-core` that holds only that index still counts as `outdated` and is migrated like any other.)
+Exits `0` whether the cache was migrated, initialized, or was already current; `2` when the bundle has no `okf_cache_dir` (or on a config/usage error); `1` when the migration fails or the file was written by a newer `okf-core` than the one installed (a downgrade is not a migration -- upgrade `okf-core` instead). The FTS search index (`concept_fts`) is not part of the versioned schema and is not touched by `migrate-db`: built-in `search` and `unlinked-mentions` rebuild it on their next refresh. (An unstamped cache file from an older `okf-core` that holds only that index still counts as `outdated` and is migrated like any other.)
 
 ### `okf orient`
 
@@ -907,7 +937,7 @@ listing = list_concepts(bundle, with_content=True)
 
 ### Lexical Search
 
-`search_concepts()` provides local FTS5 search over valid listed concepts. It requires `bundle.okf_cache_dir` and stores search rows in the same `okf-cache.db` used by scan and graph caching. It raises `SearchConfigError` when `okf_cache_dir` is unset, when the cache file cannot be opened, and, with the exact `run okf migrate-db` sentence, when the cache file's schema is not current (see Cache Database above) -- search cannot degrade to running without the cache the way `scan_bundle()` does. Pass `refresh=False` to query the existing FTS rows without rescanning; that path is read-only and returns no results (rather than creating the index) if none has been built yet.
+`search_concepts()` offers refreshed queries to [search plugins](#search-plugins) before running local FTS5 search over valid listed concepts. It requires `bundle.okf_cache_dir` and stores search rows in the same `okf-cache.db` used by scan and graph caching. It raises `SearchConfigError` when `okf_cache_dir` is unset, when the cache file cannot be opened, and, with the exact `run okf migrate-db` sentence, when the cache file's schema is not current (see Cache Database above) -- search cannot degrade to running without the cache the way `scan_bundle()` does. Pass `refresh=False` to query the existing FTS rows without rescanning; that path is read-only and returns no results (rather than creating the index) if none has been built yet.
 
 ```python
 from okf_core import load_config, search_concepts
@@ -916,7 +946,7 @@ config = load_config()
 bundle = config.bundles["default"]
 results = search_concepts(bundle, "incident triage", limit=5)
 # results.results  — SearchResult entries with concept IDs, paths, metadata, scores, and snippets
-# results.problems — listing problems encountered while refreshing the search index
+# results.problems — listing problems encountered during the scan
 ```
 
 ### Index Files

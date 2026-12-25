@@ -20,6 +20,7 @@ All hooks in this module follow the ``okf_verb_noun`` naming pattern:
   substitute a result (e.g., from a cache) and bypass the core computation.
   They are defined with ``firstresult=True``::
 
+      okf_fetch_search_results     -- substitute ranked bundle search hits
       okf_fetch_scan_concept       -- try to retrieve scanned concept (skip parsing)
       okf_fetch_resolve_links      -- try to retrieve resolved links (skip parsing)
       okf_fetch_moved_concept_path -- try to resolve a dead concept id's new path
@@ -42,7 +43,7 @@ from __future__ import annotations
 import os
 import pkgutil
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -61,8 +62,10 @@ from okf_core.config import BundleConfig, ConfigError
 if TYPE_CHECKING:
     from okf_core.cache import StableIdMoveResolver
     from okf_core.graph import BundleGraph, ConceptLink, GraphProblem
+    from okf_core.listing import BundleListing
     from okf_core.logs import LogMoveResolver
     from okf_core.manifest import BundleManifest, ConceptManifestEntry, ManifestProblem
+    from okf_core.search import SearchResult
 
 hookspec = pluggy.HookspecMarker("okf")
 hookimpl = pluggy.HookimplMarker("okf")
@@ -73,6 +76,21 @@ class OkfSpec:
 
     See the module docstring for the hook naming convention.
     """
+
+    @hookspec(firstresult=True)
+    def okf_fetch_search_results(
+        self,
+        bundle: BundleConfig,
+        query: str,
+        limit: int,
+        listing: BundleListing,
+        lexical: Callable[[], tuple[SearchResult, ...]],
+    ) -> Sequence[SearchResult] | None:
+        """Return ranked hits for a refreshed search, or None to defer.
+
+        An empty sequence wins. Use lexical() during this call for the same
+        limited FTS5 query without hook recursion. Match listed IDs and paths.
+        """
 
     @hookspec
     def okf_start_scan(

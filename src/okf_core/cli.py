@@ -301,7 +301,7 @@ def cli() -> None:
     """okf-core command-line tools for Open Knowledge Format bundles.
 
     Use trusted configs only. Bundle plugins run Python code during scans,
-    graph builds and repairs.
+    searches, graph builds and repairs.
     """
 
 
@@ -538,7 +538,7 @@ def list_concepts_cmd(
 @click.option(
     "--no-refresh",
     is_flag=True,
-    help="Search the current FTS index without scanning and refreshing first.",
+    help="Search only the current FTS index, skipping scans and search plugins.",
 )
 def search_cmd(
     query: str,
@@ -547,7 +547,7 @@ def search_cmd(
     limit: int,
     no_refresh: bool,
 ) -> None:
-    """Search indexed bundle concepts with SQLite FTS5."""
+    """Search bundle concepts using a plugin or SQLite FTS5."""
     _, bundle = _load(config_path, bundle_name)
     try:
         search_results = search_concepts(
