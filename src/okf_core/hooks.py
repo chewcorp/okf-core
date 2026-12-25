@@ -61,6 +61,7 @@ from okf_core.config import BundleConfig, ConfigError
 if TYPE_CHECKING:
     from okf_core.cache import StableIdMoveResolver
     from okf_core.graph import BundleGraph, ConceptLink, GraphProblem
+    from okf_core.logs import LogMoveResolver
     from okf_core.manifest import BundleManifest, ConceptManifestEntry, ManifestProblem
 
 hookspec = pluggy.HookspecMarker("okf")
@@ -196,7 +197,8 @@ class OkfSpec:
         """Invoked to ask whether a broken link's former target concept moved.
 
         With a usable cache and an explicit bundle stable_id_field, the
-        built-in history resolver runs before external plugins. If a
+        stable ID resolver runs first. Repair checks opted-in id_history
+        claims from its scan next, before external plugins and log.md. If a
         registered plugin returns a Path, graph repair treats it as the
         concept's new on-disk location and rewrites the broken link's href
         to point there. Returning None (the default when no plugin is
@@ -218,6 +220,7 @@ class OkfPluginManager(pluggy.PluginManager):
     def __init__(self, project_name: str) -> None:
         super().__init__(project_name)
         self.cache_problems: tuple[CacheProblem, ...] = ()
+        self.log_move_resolver: LogMoveResolver | None = None
         self.stable_id_move_resolver: StableIdMoveResolver | None = None
 
 
@@ -280,7 +283,8 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     registration raises ``ConfigError``.
 
     With a usable cache and ``bundle.stable_id_field`` set, register the
-    stable ID history resolver ahead of external move resolvers. A
+    stable ID history resolver ahead of external move resolvers. Repair
+    registers the optional id_history resolver once it has a manifest. A
     bundle-root ``log.md`` supplies a last-resort move resolver. Its contents
     are loaded only if earlier resolvers defer.
 
@@ -312,7 +316,8 @@ def get_hook_manager(bundle: BundleConfig) -> OkfPluginManager:
     if (bundle.bundle_root / "log.md").is_file():
         from okf_core.logs import LogMoveResolver
 
-        pm.register(LogMoveResolver())
+        pm.log_move_resolver = LogMoveResolver()
+        pm.register(pm.log_move_resolver)
 
     return pm
 

@@ -154,6 +154,7 @@ class BundleConfig(BaseModel):
     directory_metadata_file: str = "_directory.yml"
     okf_cache_dir: Path | None = None
     stable_id_field: str | None = None
+    enable_id_history: bool = Field(default=False, strict=True)
     plugins: tuple[str, ...] = ()
     source: BundleSource | None = None
 
@@ -255,6 +256,7 @@ class _BundleInput(BaseModel):
     directory_metadata_file: str | None = None
     okf_cache_dir: Path | None = None
     stable_id_field: str | None = None
+    enable_id_history: bool = Field(default=False, strict=True)
     plugins: tuple[str, ...] = ()
     source: BundleSource | None = None
 
@@ -530,6 +532,7 @@ def _resolve_bundle(
             else None
         ),
         stable_id_field=stable_id_field,
+        enable_id_history=raw_bundle.enable_id_history,
         plugins=raw_bundle.plugins,
         source=raw_bundle.source,
     )

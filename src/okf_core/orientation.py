@@ -5,7 +5,23 @@ Keep the guide local. Only an explicit ``okf pull`` fetches a configured source.
 
 from importlib.metadata import entry_points
 
+from okf_core.config import ConfigError, load_config
 from okf_core.hooks import plugins_enabled
+
+
+def id_history_notice() -> str:
+    """Extend guidance only in projects that opt in. Keep help usable on config errors."""
+    try:
+        config = load_config()
+    except (ConfigError, OSError, UnicodeError):
+        return ""
+    if not any(bundle.enable_id_history for bundle in config.bundles.values()):
+        return ""
+    return (
+        "Bundles with enable_id_history = true check id_history lists after "
+        "stable IDs and before external plugins and log.md. Use former concept "
+        "IDs without .md. Conflicting claims leave the link unresolved."
+    )
 
 
 def plugin_notice() -> str:

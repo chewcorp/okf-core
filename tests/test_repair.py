@@ -686,3 +686,150 @@ def okf_fetch_moved_concept_path(dead_concept_id):
     log_concept_move(bundle, old, fallback)
     expected = {"history": Path("archive/target.md"), "plugin": Path("plugin.md")}
     assert _resolve_move(bundle, old) == expected.get(case, fallback)
+
+
+@pytest.mark.parametrize(
+    "setting", ["", "enable_id_history=false", "enable_id_history=true"]
+)
+def test_cli_id_history(tmp_path: Path, setting: str) -> None:
+    root = tmp_path / "docs"
+    source = root / "source.md"
+    _write(source, "---\ntype: Note\n---\n[Old](a/old.md#topic)\n")
+    _write(
+        root / "new.md",
+        "---\ntype: Note\nid_history: [a/old, new, a/old]\n---\n# Topic\n",
+    )
+    config = tmp_path / "okf-core.toml"
+    base = '[bundles.default]\nbundle_root="docs"\n'
+    runner = CliRunner()
+    _write(config, base)
+    before = runner.invoke(cli, ["validate", "--config", str(config)])
+    assert before.exit_code == 0
+    _write(config, base + setting)
+    after = runner.invoke(cli, ["validate", "--config", str(config)])
+    assert after.exit_code == 0
+    assert before.output == after.output
+    result = runner.invoke(cli, ["graph-repair", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+    if setting == "enable_id_history=true":
+        assert "[Old](new.md#topic)" in source.read_text()
+    else:
+        assert "[Old](a/old.md#topic)" in source.read_text()
+        assert "no-plugin-registered" in result.output
+
+
+@pytest.mark.parametrize(
+    "table,value",
+    [("defaults", "true"), ("bundles.default", '"true"'), ("bundles.default", "1")],
+)
+def test_id_history_requires_bundle_boolean(
+    tmp_path: Path, table: str, value: str
+) -> None:
+    config = tmp_path / "okf-core.toml"
+    _write(config, f"[{table}]\nenable_id_history={value}\n")
+    result = CliRunner().invoke(cli, ["validate", "--config", str(config)])
+    assert result.exit_code == 2
+    assert "enable_id_history" in result.output
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["null", "old", "{old: true}", "[]", "[old, 1]", "[new]", "[Old]", "[old.md]"],
+)
+def test_id_history_ignores_invalid_or_unrelated_claims(
+    tmp_path: Path, value: str
+) -> None:
+    bundle = _bundle(tmp_path).model_copy(update={"enable_id_history": True})
+    _write(tmp_path / "new.md", f"---\ntype: Note\nid_history: {value}\n---\n")
+    source = tmp_path / "source.md"
+    _write(source, "[Old](old.md)\n")
+    (broken,) = repair_graph(bundle).unresolved_links
+    assert broken.reason == "unresolved"
+    assert source.read_text() == "[Old](old.md)\n"
+
+
+@pytest.mark.parametrize("stable", [False, True])
+@pytest.mark.parametrize("claims", ["none", "unique", "conflict", "live"])
+@pytest.mark.parametrize("external", [False, True])
+@pytest.mark.parametrize("log", [False, True])
+def test_id_history_order(
+    cached_move: BundleConfig, stable: bool, claims: str, external: bool, log: bool
+) -> None:
+    root = cached_move.bundle_root
+    bundle = cached_move.model_copy(
+        update={
+            "enable_id_history": True,
+            "stable_id_field": "id" if stable else None,
+            "plugins": (f"{__name__}:_ConfiguredResolver",) if external else (),
+        }
+    )
+    if external:
+        _write(root / "preferred.md", "---\ntype: Note\nid: plugin\n---\n")
+    if log:
+        fallback = root / "fallback.md"
+        _write(fallback, "---\ntype: Note\nid: log\n---\n")
+        log_concept_move(bundle, "hit", fallback, today=date(2026, 1, 1))
+    if claims != "none":
+        _write(
+            root / "claimed.md", "---\ntype: Note\nid: one\nid_history: [hit]\n---\n"
+        )
+    if claims == "conflict":
+        _write(root / "other.md", "---\ntype: Note\nid: two\nid_history: [hit]\n---\n")
+    if claims == "live":
+        _write(root / "hit.md", "---\ntype: Note\nid: live\n---\n")
+    result = repair_graph(bundle)
+    if claims == "live":
+        expected = "hit"
+        assert not result.unresolved_links
+    elif stable:
+        expected = "archive/target"
+    elif claims == "conflict":
+        expected = "hit"
+        assert len(result.unresolved_links) == 1
+    elif claims == "unique":
+        expected = "claimed"
+    elif external:
+        expected = "preferred"
+    elif log:
+        expected = "fallback"
+    else:
+        expected = "hit"
+    assert f"[target]({expected}.md#target)" in (root / "source.md").read_text()
+
+
+@pytest.mark.parametrize("args", [["orient"], ["graph-repair", "--help"]])
+@pytest.mark.parametrize("setting", ["", "true", "false", "invalid"])
+def test_id_history_guidance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], setting: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    if setting:
+        _write(
+            tmp_path / "okf-core.toml",
+            f"[bundles.default]\nenable_id_history={setting}\n",
+        )
+    result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0
+    assert ("enable_id_history" in result.output) == (setting == "true")
+
+
+def test_history_cannot_redirect_excluded_file(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path).model_copy(
+        update={"enable_id_history": True, "exclude": ("old.md",)}
+    )
+    _write(tmp_path / "new.md", "---\ntype: Note\nid_history: [old]\n---\n")
+    _write(tmp_path / "old.md", "Live")
+    _write(tmp_path / "source.md", "[Old](old.md)\n")
+    assert len(repair_graph(bundle).unresolved_links) == 1
+
+
+@pytest.mark.parametrize("history", ["!!set {old: null}", "[old]"])
+def test_cached_history_preserves_list_requirement(
+    tmp_path: Path, history: str
+) -> None:
+    bundle = _bundle(tmp_path).model_copy(update={"okf_cache_dir": tmp_path / "cache"})
+    _write(tmp_path / "new.md", f"---\ntype: Note\nid_history: {history}\n---\n")
+    _write(tmp_path / "source.md", "[Old](old.md)\n")
+    assert not scan_bundle(bundle).problems
+    enabled = bundle.model_copy(update={"enable_id_history": True})
+    assert bool(plan_graph_repair(enabled).resolved_links) == (history == "[old]")
