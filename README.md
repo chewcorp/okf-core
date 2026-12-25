@@ -123,12 +123,30 @@ stable_id_field = "id"
 
 When the bundle also sets `okf_cache_dir`, scans record each distinct bundle-relative path per configured field and stable ID in `stable_id_paths`. The row with `is_last_known = 1` identifies the most recent path, even after the document disappears from the scan. Earlier paths remain in the cache. A missing or duplicate ID produces a scan problem and marks the path ambiguous for that field. Future history lookups defer for that path, even after the note moves or gains a unique ID. Removing `stable_id_field` stops recording paths and keeps existing history.
 
-### Local hook plugins
+### Local hook plugins and installed packages
 
 Only use trusted configurations. **A bundle's `plugins` list runs Python code
 with your permissions**, including during `okf scan` and dry-run graph repair.
 Check the config discovered in the current directory or its parents, or pass
 `--config` with a trusted file.
+
+**An installed package can run Python code with your permissions on every
+`okf` command.** Trust the environment too. Packages can publish hooks in
+the `okf` entry-point group even when the bundle omits `plugins` or sets
+it to `[]`. To run with built-ins only, set `OKF_DISABLE_PLUGINS=1` before
+starting the process. This skips both installed and configured plugins,
+including their imports. The cache and built-in move resolvers still work.
+When installed plugins are present and enabled, command help and `okf orient`
+show a reminder about the switch without importing those plugins.
+
+For example, a package can declare this in `pyproject.toml`:
+
+```toml
+[project.entry-points.okf]
+my_package = "my_pkg.hooks:MyPlugin"
+```
+
+A bundle can also name a plugin directly in `okf-core.toml`:
 
 ```toml
 [bundles.default]
@@ -139,9 +157,12 @@ plugins = ["my_pkg.hooks:MyPlugin"]
 Each entry names a Python module with [`@hookimpl` functions](tests/fixtures/plugins/scan_plugin.py)
 or a `module:Class` with decorated methods and a zero-argument constructor.
 Make local modules importable by the Python running `okf` (for example, put
-their trusted parent directory on `PYTHONPATH`). Each hook manager registers
-the configured plugins alongside the optional cache. Omitting `plugins` or
-setting it to `[]` loads no custom code. There is no entry-point discovery.
+their trusted parent directory on `PYTHONPATH`). Use a unique entry-point
+name. Pluggy loads the first provider of each name. Each manager loads installed
+plugins before configured plugins, registering the same module or class only
+once across the two sources. At equal default priority, Pluggy calls the last
+registered plugin first. A failed import, construction, invalid hook or plugin
+without OKF hooks stops setup with a configuration error naming the plugin.
 
 If a plugin substitutes scan entries or resolved links, use a separate
 `okf_cache_dir` for each set of substitution rules, or omit caching.
@@ -518,9 +539,9 @@ Repairs broken concept links whose target moved, by asking a pluggable hook whet
 okf graph-repair [--config PATH] [--bundle NAME] [--dry-run]
 ```
 
-With `stable_id_field` set on the bundle and a usable SQLite cache, graph repair checks that field's cached path history first for Markdown body links. The former path must identify one historical ID, and its last known path must match the only concept with that ID in the current scan. For a legacy root fallback, run `okf graph` before the move to record which path the link used. Repair defers if the local target still exists or the two paths have different historical owners. Scan the bundle before moving a concept to record its old path. When history is unavailable or cannot resolve a move, configured resolvers still run.
+With `stable_id_field` set on the bundle and a usable SQLite cache, graph repair checks that field's cached path history first for Markdown body links. The former path must identify one historical ID, and its last known path must match the only concept with that ID in the current scan. For a legacy root fallback, run `okf graph` before the move to record which path the link used. Repair defers if the local target still exists or the two paths have different historical owners. Scan the bundle before moving a concept to record its old path. When history is unavailable or cannot resolve a move, configured and installed resolvers still run.
 
-After configured resolvers defer, graph repair follows moves recorded by `log_concept_move` in the bundle's root `log.md`. It reads all dates and starts with the newest move from the broken link’s target. At each intermediate path, it follows the earliest move out after the note arrived. A chain can pass through missing files. Cycles, missing final files and excluded destinations leave the link unresolved. No extra configuration is needed.
+After configured and installed resolvers defer, graph repair follows moves recorded by `log_concept_move` in the bundle's root `log.md`. It reads all dates and starts with the newest move from the broken link’s target. At each intermediate path, it follows the earliest move out after the note arrived. A chain can pass through missing files. Cycles, missing final files and excluded destinations leave the link unresolved. No extra configuration is needed.
 
 Every broken link in the bundle (a link whose target concept doesn't exist at the path it points to) is checked against any plugin implementing the `okf_fetch_moved_concept_path(dead_concept_id, bundle) -> Path | None` hook. If a plugin resolves a dead concept ID to a path, that link's href is rewritten to point there; if no plugin resolves it, the link is reported as unresolved rather than causing a failure. A link whose target escapes the bundle root entirely (no concept-id-shaped target to look up) is also reported unresolved. Exits `1` only for an operational failure: a scan/parse problem elsewhere in the bundle (which could be hiding broken links, so the run aborts rather than risk an incomplete repair), a move log that cannot be read, or an unrelated write-safety refusal. Unresolved links never affect the exit code -- that's an expected steady state, not an error; check the `unresolved_links` field in the JSON output if you need to know whether anything is still broken.
 
@@ -806,7 +827,7 @@ Matching is driven entirely by parsing the document with `markdown-it-py`: each 
 
 ### Graph Repair
 
-`plan_graph_repair(bundle)` and `repair_graph(bundle)` compose the graph and patching primitives into a self-healing pass over every broken link in the bundle: for each one, a plugin implementing the `okf_fetch_moved_concept_path(dead_concept_id, bundle) -> Path | None` hook is asked whether the dead concept's ID has a new on-disk location; the first plugin to answer wins (`firstresult=True`). The built-in stable ID history resolver runs first for Markdown body links when the bundle sets `stable_id_field` and has a usable cache. A plugin's returned path is treated as untrusted input: a relative `Path` is resolved against `bundle_root` (not the process's current working directory), and the result is validated the same way `graph.py` validates any on-disk link target -- if it escapes `bundle_root`, isn't a `.md` path, or the file doesn't actually exist (e.g. a stale cache entry), the answer is rejected rather than used. If a plugin returns a usable path, the link's href is rewritten there (preserving fragment/query and relative-vs-absolute style, exactly like concept relocation above). Otherwise the link is recorded as an `UnresolvedBrokenLink` with a reason that distinguishes *why*: `"not-concept-shaped"` (the link's target escapes the bundle root entirely, so there's no concept-id-shaped target to look up), `"no-plugin-registered"` (no plugin implements the hook at all, as when the bundle has no active history resolver, no root `log.md`, and no configured resolver), `"unresolved"` (a plugin is registered but returned `None` for this particular dead concept ID), or `"invalid-resolved-path: ..."` (a plugin's resolved path escaped `bundle_root`, wasn't a `.md` path, didn't exist on disk, or -- for a bundle-root-anchored link specifically -- couldn't be expressed in that style). The hook is called at most once per distinct `dead_concept_id` per run, and rewrites (not reported occurrences) are deduped by `(file, href)`: multiple broken links sharing an identical href in one file produce a single rewrite but each still appears separately in `resolved_links`/`unresolved_links`.
+`plan_graph_repair(bundle)` and `repair_graph(bundle)` compose the graph and patching primitives into a self-healing pass over every broken link in the bundle: for each one, a plugin implementing the `okf_fetch_moved_concept_path(dead_concept_id, bundle) -> Path | None` hook is asked whether the dead concept's ID has a new on-disk location; the first plugin to answer wins (`firstresult=True`). The built-in stable ID history resolver runs first for Markdown body links when the bundle sets `stable_id_field` and has a usable cache. A plugin's returned path is treated as untrusted input: a relative `Path` is resolved against `bundle_root` (not the process's current working directory), and the result is validated the same way `graph.py` validates any on-disk link target -- if it escapes `bundle_root`, isn't a `.md` path, or the file doesn't actually exist (e.g. a stale cache entry), the answer is rejected rather than used. If a plugin returns a usable path, the link's href is rewritten there (preserving fragment/query and relative-vs-absolute style, exactly like concept relocation above). Otherwise the link is recorded as an `UnresolvedBrokenLink` with a reason that distinguishes *why*: `"not-concept-shaped"` (the link's target escapes the bundle root entirely, so there's no concept-id-shaped target to look up), `"no-plugin-registered"` (no plugin implements the hook at all, as when the bundle has no active history resolver, no root `log.md`, and no configured or installed resolver), `"unresolved"` (a plugin is registered but returned `None` for this particular dead concept ID), or `"invalid-resolved-path: ..."` (a plugin's resolved path escaped `bundle_root`, wasn't a `.md` path, didn't exist on disk, or -- for a bundle-root-anchored link specifically -- couldn't be expressed in that style). The hook is called at most once per distinct `dead_concept_id` per run, and rewrites (not reported occurrences) are deduped by `(file, href)`: multiple broken links sharing an identical href in one file produce a single rewrite but each still appears separately in `resolved_links`/`unresolved_links`.
 
 `plan_graph_repair` is read-only (safe for a `--dry-run` preview) and returns a `RepairPreparation`; `repair_graph` applies every plan and returns a `RepairResult` with the files actually changed. If a broken link's containing file cannot be planned -- e.g. it also has an unrelated reference-style link definition, which makes `plan_markdown_link_rewrite` reject the whole file -- only that file's link(s) are downgraded to unresolved (reason `"planning-failed: ..."`); the run continues and every other file's resolvable links are still repaired. Only an upfront scan/parse failure elsewhere in the bundle aborts the whole run, since it means the broken-links view can't be trusted as complete. See `okf graph-repair` above for the CLI entry point.
 
