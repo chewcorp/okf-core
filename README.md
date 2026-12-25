@@ -175,17 +175,7 @@ For refreshed searches, `okf search` and `search_concepts()` call
 `okf_fetch_search_results(bundle, query, limit, listing, lexical)` with the
 original query and a `BundleListing` including content. The first answer wins.
 Return `None` to defer to the next plugin and ultimately FTS5. Return `[]` for
-no matches. For example, this module sorts lexical hits for “updates” by date.
-
-```python
-from okf_core.hooks import hookimpl
-
-@hookimpl
-def okf_fetch_search_results(query, lexical):
-    if query != "updates":
-        return None
-    return sorted(lexical(), key=lambda hit: hit.path.stat().st_mtime, reverse=True)
-```
+no matches. See the [test plugins](tests/test_search_plugins.py) for examples.
 
 Call `lexical()` during the hook for the same limited FTS5 results without
 recursion. It refreshes the index once even if several plugins call it.
