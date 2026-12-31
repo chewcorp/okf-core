@@ -1738,7 +1738,7 @@ def test_context_unparseable_linked_file_reports_without_failing(
     ]
 
 
-def test_context_invalid_utf8_seed_and_linked_file_are_parse_errors(
+def test_context_invalid_utf8_linked_file_is_parse_error_and_exits_0(
     tmp_path: Path,
 ) -> None:
     config_path = tmp_path / "okf-core.toml"
@@ -1761,6 +1761,16 @@ def test_context_invalid_utf8_seed_and_linked_file_are_parse_errors(
     ]
     assert linked_problems[0]["path"].endswith("bad.md")
     assert linked_problems[0]["message"]
+
+
+def test_context_invalid_utf8_seed_is_parse_error_and_exits_1(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f'[defaults]\nbundle_root = "{tmp_path}"\n', encoding="utf-8"
+    )
+    (tmp_path / "bad.md").write_bytes(b"\xff\xfe invalid utf-8")
 
     seed = _runner().invoke(
         cli, ["context", "--config", str(config_path), "--seed", "bad"]
