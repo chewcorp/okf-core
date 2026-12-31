@@ -10,7 +10,7 @@ import pytest
 
 from okf_core import BundleConfig, BundleGraph, build_bundle_graph
 from okf_core.context import ContextPack, build_context_pack
-from okf_core.graph import skipped_section_targets
+from okf_core.graph import GraphProblem, skipped_section_targets
 from okf_core.manifest import ConceptManifestEntry
 
 
@@ -313,6 +313,57 @@ def test_unparseable_linked_file_not_followed_is_not_reported(
     pack = build_context_pack(_bundle(root), ["a"], depth=0, direction="outbound")
 
     assert pack.problems == ()
+
+
+def test_graph_parse_problems_for_discovered_and_seed_by_path(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A")
+    _write_concept(root / "bad.md", title="Bad")
+    bundle = _bundle(root)
+    graph = build_bundle_graph(bundle)
+    crafted = replace(
+        graph,
+        problems=(
+            GraphProblem("a", root.resolve() / "a.md", "read-error", "ignored"),
+            GraphProblem("a", root.resolve() / "a.md", "parse-error", "bad a"),
+            GraphProblem("", tmp_path / "outside.md", "parse-error", "outside"),
+            GraphProblem("other", root.resolve() / "bad.md", "parse-error", "bad file"),
+        ),
+    )
+
+    pack = build_context_pack(bundle, ["a", "bad", "../evil"], graph=crafted)
+
+    assert [(p.kind, p.concept_id, p.message) for p in pack.problems] == [
+        (
+            "unknown-seed",
+            "../evil",
+            "Seed concept '../evil' is not in the bundle",
+        ),
+        ("parse-error", "a", "bad a"),
+    ]
+
+
+def test_unparseable_seed_found_by_path_when_graph_id_differs(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    root.mkdir(parents=True, exist_ok=True)
+    bad_path = root.resolve() / "bad.md"
+    bad_path.write_text("x", encoding="utf-8")
+    graph = BundleGraph(
+        bundle_name="docs",
+        concepts=(),
+        problems=(GraphProblem("other", bad_path, "parse-error", "bad file"),),
+    )
+
+    pack = build_context_pack(_bundle(root), ["bad", "../evil"], graph=graph)
+
+    assert [(p.kind, p.concept_id, p.message) for p in pack.problems] == [
+        ("parse-error", "bad", "bad file"),
+        ("unknown-seed", "../evil", "Seed concept '../evil' is not in the bundle"),
+    ]
 
 
 def _write_unparseable(path: Path) -> None:
