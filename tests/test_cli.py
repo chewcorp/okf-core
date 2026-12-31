@@ -1738,6 +1738,42 @@ def test_context_unparseable_linked_file_reports_without_failing(
     ]
 
 
+def test_context_invalid_utf8_seed_and_linked_file_are_parse_errors(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "okf-core.toml"
+    config_path.write_text(
+        f'[defaults]\nbundle_root = "{tmp_path}"\n', encoding="utf-8"
+    )
+    (tmp_path / "a.md").write_text(
+        "---\ntype: concept\ntitle: A\n---\nSee [Bad](bad.md).\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "bad.md").write_bytes(b"\xff\xfe invalid utf-8")
+
+    linked = _runner().invoke(
+        cli, ["context", "--config", str(config_path), "--seed", "a"]
+    )
+    assert linked.exit_code == 0, linked.output
+    linked_problems = json.loads(linked.stdout)["problems"]
+    assert [(p["kind"], p["concept_id"]) for p in linked_problems] == [
+        ("parse-error", "bad")
+    ]
+    assert linked_problems[0]["path"].endswith("bad.md")
+    assert linked_problems[0]["message"]
+
+    seed = _runner().invoke(
+        cli, ["context", "--config", str(config_path), "--seed", "bad"]
+    )
+    assert seed.exit_code == 1, seed.output
+    seed_problems = json.loads(seed.stdout)["problems"]
+    assert [(p["kind"], p["concept_id"]) for p in seed_problems] == [
+        ("parse-error", "bad")
+    ]
+    assert seed_problems[0]["path"].endswith("bad.md")
+    assert seed_problems[0]["message"]
+
+
 def test_context_unknown_seed_exits_1(tmp_path: Path) -> None:
     config_path = tmp_path / "okf-core.toml"
     config_path.write_text(
