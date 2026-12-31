@@ -915,7 +915,11 @@ def context_cmd(
 
     ``cache_problems`` in the output reports a configured SQLite cache that was
     skipped (see ``okf scan``); unlike ``problems`` it never affects the exit
-    code.
+    code. ``broken-link`` problems, and ``parse-error`` problems for linked
+    (non-seed) files, are reported in ``problems`` but also never affect
+    the exit code, so every bundle keeps the exit status it had before
+    those reports existed. Unknown seeds, read errors, and a seed that
+    cannot be parsed still exit 1.
     """
     _, bundle = _load(config_path, bundle_name)
     pack = build_context_pack(
@@ -946,8 +950,23 @@ def context_cmd(
         err=True,
     )
     _echo_cache_problems(bundle.name, pack.cache_problems)
-    if pack.problems:
+    if _context_pack_should_fail(pack.problems, seed_concept_ids):
         sys.exit(1)
+
+
+def _context_pack_should_fail(problems: Any, seed_concept_ids: Any) -> bool:
+    """Keep the pre-report exit status: only problems that already failed
+    before broken-link / linked parse-error reporting count. Those are
+    every kind except ``broken-link``, plus a ``parse-error`` whose
+    concept is one of the requested seeds (previously an unknown seed)."""
+    seeds = set(seed_concept_ids)
+    for problem in problems:
+        if problem.kind == "broken-link":
+            continue
+        if problem.kind == "parse-error" and problem.concept_id not in seeds:
+            continue
+        return True
+    return False
 
 
 @cli.command("graph")

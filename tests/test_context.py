@@ -218,6 +218,110 @@ def test_unknown_seed_reported_as_problem(tmp_path: Path) -> None:
     assert pack.problems[0].concept_id == "missing"
 
 
+def test_broken_link_from_seed_is_reported(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="Alpha", body="See [Missing](missing.md).\n")
+    _write_concept(root / "outside.md", title="Outside", body="[Gone](gone.md)\n")
+
+    pack = build_context_pack(_bundle(root), ["a"], depth=1, direction="outbound")
+
+    assert [(p.kind, p.concept_id) for p in pack.problems] == [("broken-link", "a")]
+    assert pack.problems[0].path == root.resolve() / "a.md"
+    assert "missing.md" in pack.problems[0].message
+
+
+def test_broken_link_beyond_depth_is_not_reported(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(root / "b.md", title="B", body="[Missing](missing.md)\n")
+
+    shallow = build_context_pack(_bundle(root), ["a"], depth=1, direction="outbound")
+    deep = build_context_pack(_bundle(root), ["a"], depth=2, direction="outbound")
+
+    assert shallow.problems == ()
+    assert [(p.kind, p.concept_id) for p in deep.problems] == [("broken-link", "b")]
+
+
+@pytest.mark.parametrize(
+    ("kwargs",),
+    [
+        ({"depth": 0, "direction": "outbound"},),
+        ({"depth": 1, "direction": "inbound"},),
+    ],
+)
+def test_broken_link_not_followed_is_not_reported(tmp_path: Path, kwargs: dict) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[Missing](missing.md)\n")
+
+    pack = build_context_pack(_bundle(root), ["a"], **kwargs)  # type: ignore[arg-type]
+
+    assert pack.problems == ()
+
+
+def test_broken_link_under_skipped_section_is_not_reported(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(
+        root / "a.md",
+        title="A",
+        body="## Deep Dive\n[Missing](missing.md)\n## Related\n[Gone](gone.md)\n",
+    )
+
+    pack = build_context_pack(
+        _bundle(root), ["a"], depth=1, skip_sections=["Deep Dive"]
+    )
+
+    assert [(p.kind, p.concept_id) for p in pack.problems] == [("broken-link", "a")]
+    assert "gone.md" in pack.problems[0].message
+
+
+def test_unparseable_seed_is_parse_error_not_unknown(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A")
+    _write_unparseable(root / "bad.md")
+
+    pack = build_context_pack(_bundle(root), ["bad"])
+
+    assert pack.entries == ()
+    assert [(p.kind, p.concept_id, p.path) for p in pack.problems] == [
+        ("parse-error", "bad", root.resolve() / "bad.md")
+    ]
+    assert pack.problems[0].message
+
+
+def test_unparseable_linked_file_is_parse_error_not_broken_link(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[Bad](bad.md)\n")
+    _write_unparseable(root / "bad.md")
+
+    pack = build_context_pack(_bundle(root), ["a"], depth=1, direction="outbound")
+
+    assert [e.concept_id for e in pack.entries] == ["a"]
+    assert [(p.kind, p.concept_id) for p in pack.problems] == [("parse-error", "bad")]
+    assert pack.problems[0].path == root.resolve() / "bad.md"
+    assert pack.problems[0].message
+
+
+def test_unparseable_linked_file_not_followed_is_not_reported(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[Bad](bad.md)\n")
+    _write_unparseable(root / "bad.md")
+
+    pack = build_context_pack(_bundle(root), ["a"], depth=0, direction="outbound")
+
+    assert pack.problems == ()
+
+
+def _write_unparseable(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "---\n- not\n- a mapping\n---\nBody\n", encoding="utf-8", newline="\n"
+    )
+
+
 def test_all_unknown_seeds_returns_empty_pack(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     root.mkdir(parents=True, exist_ok=True)
