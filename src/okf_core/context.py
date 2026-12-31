@@ -217,7 +217,7 @@ def _parse_error_maps(
     by_id: dict[str, ContextPackProblem] = {}
     by_path: dict[Path, ContextPackProblem] = {}
     for problem in graph.problems:
-        if problem.kind != "parse-error":
+        if problem.kind not in {"parse-error", "decode-error"}:
             continue
         concept_id = problem.concept_id
         if not concept_id:
