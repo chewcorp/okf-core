@@ -19,6 +19,7 @@ from okf_core.graph import (
     skipped_section_targets,
 )
 from okf_core.manifest import ConceptManifestEntry
+from okf_core.paths import ConceptPathError, concept_id_to_path, path_to_concept_id
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class ContextEntry:
 class ContextPackProblem:
     """A non-fatal problem encountered during context pack assembly."""
 
-    kind: str  # "unknown-seed", "read-error", "parse-error"
+    kind: str  # "unknown-seed", "read-error", "parse-error", "broken-link"
     message: str
     concept_id: str = ""
     path: Path | None = None
@@ -88,7 +89,13 @@ def build_context_pack(
 
     Problems are returned for unknown seeds and file-read errors.  Budget
     omissions and read errors are reported via ``omitted_concept_ids``;
-    read errors are also reported in ``problems``.
+    read errors are also reported in ``problems``.  A ``broken-link``
+    problem is reported for each broken link followed during expansion
+    (its source concept and the link's target), and a ``parse-error``
+    problem for a seed or linked file that exists but cannot be parsed
+    (instead of an ``unknown-seed`` problem for such a seed).  Broken
+    links in documents outside the pack, under a skipped section, or in
+    a direction that is not followed are not reported.
 
     ``skip_sections`` excludes links under exactly matching level-2 headings
     from traversal in either direction, without changing document content.
@@ -119,8 +126,11 @@ def build_context_pack(
 
     resolved_graph = graph if graph is not None else build_bundle_graph(bundle)
     concept_index = {c.concept_id: c for c in resolved_graph.concepts}
+    parse_by_id, parse_by_path = _parse_error_maps(resolved_graph, bundle)
 
-    valid_seeds, seed_problems = _resolve_seeds(seed_concept_ids, concept_index)
+    valid_seeds, seed_problems = _resolve_seeds(
+        seed_concept_ids, concept_index, parse_by_id, parse_by_path, bundle
+    )
     problems: list[ContextPackProblem] = list(seed_problems)
 
     outbound_adj, inbound_adj = _build_adjacency_maps(resolved_graph.links)
@@ -157,6 +167,17 @@ def build_context_pack(
         allowed,
     )
 
+    followed_problems = _followed_link_problems(
+        resolved_graph,
+        discovered,
+        depth,
+        direction,
+        allowed,
+        parse_by_id,
+        parse_by_path,
+        seed_problems,
+    )
+
     ordered_ids = sorted(
         discovered.keys(), key=lambda cid: _sort_key(cid, discovered, seed_order)
     )
@@ -167,6 +188,11 @@ def build_context_pack(
 
     entries, omitted, read_error_problems = _assemble_entries(
         ordered_ids, discovered, concept_index, budget_chars
+    )
+    problems.extend(
+        p
+        for p in followed_problems
+        if not (p.kind == "parse-error" and p.concept_id in section_problems)
     )
     problems.extend(section_problems.values())
     problems.extend(
@@ -184,12 +210,67 @@ def build_context_pack(
     )
 
 
+def _parse_error_maps(
+    graph: BundleGraph, bundle: BundleConfig
+) -> tuple[dict[str, ContextPackProblem], dict[Path, ContextPackProblem]]:
+    """Index the graph's ``parse-error`` problems by concept ID and by path."""
+    by_id: dict[str, ContextPackProblem] = {}
+    by_path: dict[Path, ContextPackProblem] = {}
+    for problem in graph.problems:
+        if problem.kind not in {"parse-error", "decode-error"}:
+            continue
+        concept_id = problem.concept_id
+        if not concept_id:
+            try:
+                concept_id = path_to_concept_id(problem.path, bundle)
+            except ConceptPathError:
+                concept_id = ""
+        entry = ContextPackProblem(
+            kind="parse-error",
+            message=problem.message,
+            concept_id=concept_id,
+            path=problem.path,
+        )
+        by_path.setdefault(problem.path, entry)
+        if concept_id:
+            by_id.setdefault(concept_id, entry)
+    return by_id, by_path
+
+
+def _parse_error_for_seed(
+    seed_id: str,
+    parse_by_id: dict[str, ContextPackProblem],
+    parse_by_path: dict[Path, ContextPackProblem],
+    bundle: BundleConfig,
+) -> ContextPackProblem | None:
+    found = parse_by_id.get(seed_id)
+    if found is not None:
+        return found
+    try:
+        path = concept_id_to_path(seed_id, bundle)
+    except ConceptPathError:
+        return None
+    found = parse_by_path.get(path)
+    if found is None:
+        return None
+    return ContextPackProblem(
+        kind="parse-error",
+        message=found.message,
+        concept_id=seed_id,
+        path=found.path,
+    )
+
+
 def _resolve_seeds(
     seed_concept_ids: Sequence[str],
     concept_index: dict[str, ConceptManifestEntry],
+    parse_by_id: dict[str, ContextPackProblem],
+    parse_by_path: dict[Path, ContextPackProblem],
+    bundle: BundleConfig,
 ) -> tuple[list[str], list[ContextPackProblem]]:
     """Deduplicate seed IDs, splitting them into valid seeds (present in
-    concept_index, in first-occurrence order) and unknown-seed problems."""
+    concept_index, in first-occurrence order) and unknown-seed problems.
+    A seed whose file exists but cannot be parsed is a parse-error."""
     seen_seeds: set[str] = set()
     valid_seeds: list[str] = []
     problems: list[ContextPackProblem] = []
@@ -198,16 +279,92 @@ def _resolve_seeds(
             continue
         seen_seeds.add(seed_id)
         if seed_id not in concept_index:
-            problems.append(
-                ContextPackProblem(
-                    kind="unknown-seed",
-                    message=f"Seed concept {seed_id!r} is not in the bundle",
-                    concept_id=seed_id,
-                )
+            parse_error = _parse_error_for_seed(
+                seed_id, parse_by_id, parse_by_path, bundle
             )
+            if parse_error is not None:
+                problems.append(parse_error)
+            else:
+                problems.append(
+                    ContextPackProblem(
+                        kind="unknown-seed",
+                        message=f"Seed concept {seed_id!r} is not in the bundle",
+                        concept_id=seed_id,
+                    )
+                )
         else:
             valid_seeds.append(seed_id)
     return valid_seeds, problems
+
+
+def _followed_link_problems(
+    graph: BundleGraph,
+    discovered: dict[str, tuple[int, Literal["seed", "outbound-link", "backlink"]]],
+    depth: int,
+    direction: Literal["outbound", "inbound", "both"],
+    allowed: Callable[[str, str], bool],
+    parse_by_id: dict[str, ContextPackProblem],
+    parse_by_path: dict[Path, ContextPackProblem],
+    seed_problems: Sequence[ContextPackProblem],
+) -> list[ContextPackProblem]:
+    """Report broken links followed during expansion, and parse errors
+    for seed or linked files. Only sources expanded within ``depth``
+    (distance < depth) and, for broken links, only outbound traversal
+    are followed, so links outside the pack, under a skipped section,
+    or in a direction not followed are not reported."""
+    problems: list[ContextPackProblem] = []
+    seen: set[tuple[str, str, Path | None, str]] = {
+        (p.kind, p.concept_id, p.path, p.message) for p in seed_problems
+    }
+
+    def add_parse(concept_id: str, found: ContextPackProblem) -> None:
+        entry = ContextPackProblem(
+            kind="parse-error",
+            message=found.message,
+            concept_id=concept_id or found.concept_id,
+            path=found.path,
+        )
+        key = (entry.kind, entry.concept_id, entry.path, entry.message)
+        if key not in seen:
+            seen.add(key)
+            problems.append(entry)
+
+    for concept_id in sorted(discovered):
+        found = parse_by_id.get(concept_id)
+        if found is not None:
+            add_parse(concept_id, found)
+
+    if direction == "inbound" or depth == 0:
+        return problems
+
+    expanded = {cid for cid, (dist, _) in discovered.items() if dist < depth}
+    for link in graph.broken_links:
+        if link.source_concept_id not in expanded:
+            continue
+        if not allowed(link.source_concept_id, link.target):
+            continue
+        target_parse = None
+        if link.target_concept_id is not None:
+            target_parse = parse_by_id.get(link.target_concept_id)
+        if target_parse is None:
+            target_parse = parse_by_path.get(link.target_path)
+        if target_parse is not None:
+            add_parse(link.target_concept_id or target_parse.concept_id, target_parse)
+            continue
+        entry = ContextPackProblem(
+            kind="broken-link",
+            message=(
+                f"Broken link from {link.source_concept_id} "
+                f"to {link.target!r} (target {link.target_path})"
+            ),
+            concept_id=link.source_concept_id,
+            path=link.source_path,
+        )
+        key = (entry.kind, entry.concept_id, entry.path, entry.message)
+        if key not in seen:
+            seen.add(key)
+            problems.append(entry)
+    return problems
 
 
 _Adjacency = dict[str, list[tuple[str, str]]]
