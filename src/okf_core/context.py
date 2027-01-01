@@ -94,8 +94,9 @@ def build_context_pack(
     (its source concept and the link's target), and a ``parse-error``
     problem for a seed or linked file that exists but cannot be parsed
     (instead of an ``unknown-seed`` problem for such a seed).  Broken
-    links in documents outside the pack, under a skipped section, or in
-    a direction that is not followed are not reported.
+    links in documents outside the pack, from a concept filtered out
+    by ``where``/``exclude``, under a skipped section, or in a direction
+    that is not followed are not reported.
 
     ``skip_sections`` excludes links under exactly matching level-2 headings
     from traversal in either direction, without changing document content.
@@ -167,6 +168,14 @@ def build_context_pack(
         allowed,
     )
 
+    ordered_ids = sorted(
+        discovered.keys(), key=lambda cid: _sort_key(cid, discovered, seed_order)
+    )
+
+    ordered_ids, filtered = _filter_by_frontmatter(
+        ordered_ids, discovered, concept_index, where, exclude
+    )
+
     followed_problems = _followed_link_problems(
         resolved_graph,
         discovered,
@@ -176,14 +185,7 @@ def build_context_pack(
         parse_by_id,
         parse_by_path,
         seed_problems,
-    )
-
-    ordered_ids = sorted(
-        discovered.keys(), key=lambda cid: _sort_key(cid, discovered, seed_order)
-    )
-
-    ordered_ids, filtered = _filter_by_frontmatter(
-        ordered_ids, discovered, concept_index, where, exclude
+        set(filtered),
     )
 
     entries, omitted, read_error_problems = _assemble_entries(
@@ -306,12 +308,16 @@ def _followed_link_problems(
     parse_by_id: dict[str, ContextPackProblem],
     parse_by_path: dict[Path, ContextPackProblem],
     seed_problems: Sequence[ContextPackProblem],
+    filtered_ids: set[str],
 ) -> list[ContextPackProblem]:
     """Report broken links followed during expansion, and parse errors
     for seed or linked files. Only sources expanded within ``depth``
     (distance < depth) and, for broken links, only outbound traversal
-    are followed, so links outside the pack, under a skipped section,
-    or in a direction not followed are not reported."""
+    are followed, so broken links outside the pack, under a skipped
+    section, in a direction not followed, or from a concept filtered
+    out of the pack by ``where``/``exclude`` are not reported. A
+    ``parse-error`` for a linked file reached through a filtered
+    concept is still reported."""
     problems: list[ContextPackProblem] = []
     seen: set[tuple[str, str, Path | None, str]] = {
         (p.kind, p.concept_id, p.path, p.message) for p in seed_problems
@@ -350,6 +356,8 @@ def _followed_link_problems(
             target_parse = parse_by_path.get(link.target_path)
         if target_parse is not None:
             add_parse(link.target_concept_id or target_parse.concept_id, target_parse)
+            continue
+        if link.source_concept_id in filtered_ids:
             continue
         entry = ContextPackProblem(
             kind="broken-link",

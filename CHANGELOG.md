@@ -27,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Context packs no longer report a broken link whose source concept was filtered out by `where`/`exclude`; broken links from concepts that stay in the pack are still reported, with the same exit status. (CCP-267)
+
 - The CLI and Python writers refuse edits to pulled bundles that the next `okf pull` would discard. Make changes upstream or use a read-only preview. (CCP-1448)
 
 - `log_concept_move` now keeps repeated routes after intervening moves so `okf graph-repair` can follow the right note when paths are reused. (CCP-1450)

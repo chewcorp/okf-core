@@ -230,6 +230,55 @@ def test_broken_link_from_seed_is_reported(tmp_path: Path) -> None:
     assert "missing.md" in pack.problems[0].message
 
 
+def test_broken_link_from_filtered_concept_is_not_reported(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(
+        root / "b.md",
+        title="B",
+        extra="status: archived\n",
+        body="[Missing](missing.md)\n",
+    )
+
+    pack = build_context_pack(
+        _bundle(root),
+        ["a"],
+        depth=2,
+        direction="outbound",
+        exclude=[("status", "archived")],
+    )
+
+    assert [e.concept_id for e in pack.entries] == ["a"]
+    assert pack.filtered_concept_ids == ("b",)
+    assert pack.problems == ()
+
+
+def test_parse_error_through_filtered_concept_is_reported(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
+    _write_concept(
+        root / "b.md",
+        title="B",
+        extra="status: archived\n",
+        body="[Bad](bad.md)\n",
+    )
+    _write_unparseable(root / "bad.md")
+
+    pack = build_context_pack(
+        _bundle(root),
+        ["a"],
+        depth=2,
+        direction="outbound",
+        exclude=[("status", "archived")],
+    )
+
+    assert [e.concept_id for e in pack.entries] == ["a"]
+    assert pack.filtered_concept_ids == ("b",)
+    assert [(p.kind, p.concept_id) for p in pack.problems] == [("parse-error", "bad")]
+    assert pack.problems[0].path == root.resolve() / "bad.md"
+    assert pack.problems[0].message
+
+
 def test_broken_link_beyond_depth_is_not_reported(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     _write_concept(root / "a.md", title="A", body="[B](b.md)\n")
