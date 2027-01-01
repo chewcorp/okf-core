@@ -313,9 +313,11 @@ def _followed_link_problems(
     """Report broken links followed during expansion, and parse errors
     for seed or linked files. Only sources expanded within ``depth``
     (distance < depth) and, for broken links, only outbound traversal
-    are followed, so links outside the pack, under a skipped section,
-    in a direction not followed, or from a concept filtered out of
-    the pack by ``where``/``exclude`` are not reported."""
+    are followed, so broken links outside the pack, under a skipped
+    section, in a direction not followed, or from a concept filtered
+    out of the pack by ``where``/``exclude`` are not reported. A
+    ``parse-error`` for a linked file reached through a filtered
+    concept is still reported."""
     problems: list[ContextPackProblem] = []
     seen: set[tuple[str, str, Path | None, str]] = {
         (p.kind, p.concept_id, p.path, p.message) for p in seed_problems
@@ -345,8 +347,6 @@ def _followed_link_problems(
     for link in graph.broken_links:
         if link.source_concept_id not in expanded:
             continue
-        if link.source_concept_id in filtered_ids:
-            continue
         if not allowed(link.source_concept_id, link.target):
             continue
         target_parse = None
@@ -356,6 +356,8 @@ def _followed_link_problems(
             target_parse = parse_by_path.get(link.target_path)
         if target_parse is not None:
             add_parse(link.target_concept_id or target_parse.concept_id, target_parse)
+            continue
+        if link.source_concept_id in filtered_ids:
             continue
         entry = ContextPackProblem(
             kind="broken-link",
