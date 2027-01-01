@@ -685,6 +685,51 @@ def test_path_fields_follow_only_concept_paths(tmp_path: Path) -> None:
     assert sorted(resolved) == ["other", "topics/local", "topics/other"]
 
 
+def test_citation_with_a_web_address_is_not_a_path_field_edge(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "docs"
+    _concept(
+        root / "topics" / "note.md",
+        frontmatter=(
+            "sources:\n" "  - { resource: 'Some prose — https://example.com/a.md' }\n"
+        ),
+    )
+    _declare(root, "0.3")
+
+    graph = build_bundle_graph(_bundle(root))
+
+    assert graph.links == ()
+    assert graph.broken_links == ()
+
+
+def test_path_fields_still_follow_note_paths_with_spaces(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    _concept(
+        root / "topics" / "note.md",
+        frontmatter=(
+            "sources:\n"
+            "  - { resource: neighbor.md }\n"
+            "  - { resource: /other.md }\n"
+            "  - { resource: 'my note.md' }\n"
+        ),
+    )
+    _concept(root / "topics" / "neighbor.md")
+    _concept(root / "other.md")
+    _concept(root / "topics" / "my note.md")
+    _declare(root, "0.3")
+
+    graph = build_bundle_graph(_bundle(root))
+    resolved = sorted(
+        link.target_concept_id
+        for link in graph.links
+        if link.target_concept_id is not None
+    )
+
+    assert graph.broken_links == ()
+    assert resolved == ["other", "topics/my note", "topics/neighbor"]
+
+
 def test_root_index_helpers_tolerate_a_bad_declaration(tmp_path: Path) -> None:
     root = tmp_path / "docs"
     root.mkdir()

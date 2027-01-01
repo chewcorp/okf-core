@@ -27,6 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A path-field value (such as `sources[].resource`) that contains `://` anywhere — for example a citation like `Some prose — https://example.com/a.md` — is no longer read as a note path, so `okf graph --broken` no longer reports it as a broken link; relative, root-anchored, and space-containing note paths still resolve. (CCP-1682)
+
 - Context packs no longer report a broken link whose source concept was filtered out by `where`/`exclude`; broken links from concepts that stay in the pack are still reported, with the same exit status. (CCP-267)
 
 - The CLI and Python writers refuse edits to pulled bundles that the next `okf pull` would discard. Make changes upstream or use a read-only preview. (CCP-1448)

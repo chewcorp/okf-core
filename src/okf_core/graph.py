@@ -720,14 +720,17 @@ def _append_path_reference(found: list[str], value: Any) -> None:
 def _concept_path_reference(value: Any) -> str | None:
     """Return ``value`` when it is an in-bundle concept path, else ``None``.
 
-    Absolute URLs and prose scope descriptors are not path fields. A value
-    counts when its path is root-anchored, directory-relative, or names a
-    Markdown concept.
+    Absolute URLs and prose scope descriptors are not path fields: any
+    value containing ``://`` is not a path, wherever the address appears.
+    A value counts when its path is root-anchored, directory-relative, or
+    names a Markdown concept.
     """
 
     if not isinstance(value, str) or not value.strip():
         return None
     reference = value.strip()
+    if "://" in reference:
+        return None
     try:
         parsed = urlsplit(reference)
     except ValueError:
