@@ -76,7 +76,7 @@ def test_search_refresh_updates_changed_documents(tmp_path: Path) -> None:
 
     assert [r.concept_id for r in search_concepts(bundle, "Alpha").results] == ["topic"]
 
-    _write_concept(path, title="Beta", body="Second body\n")
+    _write_concept(path, title="Beta", body="Second body, revised\n")
 
     assert search_concepts(bundle, "Alpha").results == ()
     assert [r.concept_id for r in search_concepts(bundle, "Beta").results] == ["topic"]
